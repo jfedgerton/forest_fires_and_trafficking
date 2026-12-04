@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --account=jfe4_cr_default
-#SBATCH --partition=open
+#SBATCH --partition=basic
 #SBATCH --job-name=escape_classify
 #SBATCH --nodes=1
 #SBATCH --ntasks=1

@@ -25,3 +25,5 @@ sidra_cache/
 .RData
 __pycache__/
 code/escape_classification/venv/
+code/escape_classification/data/
+logs/

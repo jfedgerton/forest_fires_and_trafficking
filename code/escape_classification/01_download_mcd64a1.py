@@ -44,7 +44,7 @@ def download_mcd64a1(out_dir, start_year=2012, end_year=2024, sample=False):
     out_path.mkdir(parents=True, exist_ok=True)
 
     # Authenticate with NASA Earthdata
-    auth = earthaccess.login(strategy="environment")
+    auth = earthaccess.login(strategy="netrc")
     if not auth:
         # Try interactive if env vars not set
         print("No EARTHDATA credentials in environment. Trying interactive login...")
