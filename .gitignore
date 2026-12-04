@@ -24,3 +24,4 @@ sidra_cache/
 .Rhistory
 .RData
 __pycache__/
+code/escape_classification/venv/
