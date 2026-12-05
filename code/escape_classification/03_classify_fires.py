@@ -51,6 +51,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
+from pyhdf.SD import SD, SDC
 from rasterio.features import shapes as rasterio_shapes
 from scipy.ndimage import label as ndimage_label
 from shapely.geometry import shape
@@ -113,7 +114,7 @@ def get_modis_tile_transform(h, v):
 def read_mcd64a1_hdf(filepath):
     """
     Read BurnDate band from an MCD64A1 HDF-EOS2 (HDF4) file.
-    Uses rasterio/GDAL subdataset access (NOT h5py, which cannot read HDF4).
+    Uses pyhdf to read HDF4 files (rasterio/GDAL lacks HDF4 driver on this system).
 
     Returns (burn_array, transform, tile_str).
     burn_array: 2D array where >0 means burned (value = day of year).
@@ -133,34 +134,13 @@ def read_mcd64a1_hdf(filepath):
     h = int(tile_str[1:3])
     v = int(tile_str[4:6])
 
-    # Build GDAL subdataset URI for HDF4-EOS2
-    subdataset = (
-        f'HDF4_EOS:EOS_GRID:"{filepath}"'
-        f':MOD_Grid_Monthly_500m_DB_BA:"Burn Date"'
-    )
-
+    # Read Burn Date using pyhdf (rasterio/GDAL lacks HDF4 driver on this system)
+    hdf = SD(str(filepath), SDC.READ)
     try:
-        with rasterio.open(subdataset) as src:
-            burn_data = src.read(1)
-    except Exception as e:
-        # Fallback: list subdatasets and find Burn Date
-        with rasterio.open(str(filepath)) as src:
-            subdatasets = src.subdatasets
-        burn_sds = None
-        for sds in subdatasets:
-            if "Burn" in sds and "Date" in sds:
-                burn_sds = sds
-                break
-            if "Burn_Date" in sds or "BurnDate" in sds:
-                burn_sds = sds
-                break
-        if burn_sds is None:
-            raise ValueError(
-                f"Cannot find BurnDate subdataset in {filepath}. "
-                f"Available subdatasets: {subdatasets}"
-            ) from e
-        with rasterio.open(burn_sds) as src:
-            burn_data = src.read(1)
+        burn_sds = hdf.select("Burn Date")
+        burn_data = burn_sds.get()
+    finally:
+        hdf.end()
 
     # Verify expected shape (500m product = 2400x2400)
     assert burn_data.shape == (MODIS_TILE_SIZE, MODIS_TILE_SIZE), (
