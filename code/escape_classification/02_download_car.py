@@ -2,8 +2,8 @@
 Step 02: Download CAR (Cadastro Ambiental Rural) property boundaries.
 
 Primary source: GeoServer WFS at geoserver.car.gov.br (no CAPTCHA, public API).
-Fallback: SICAR consultation portal via download-car package (requires DNS for
-consultapublica.car.gov.br).
+Uses curl for HTTP requests (Python requests/httpx have SSL handshake issues
+with this server on Roar).
 
 Each state's properties are saved as a GeoPackage in data/car/{STATE}/.
 The WFS layer pattern is sicar:sicar_imoveis_{state_lower}.
@@ -16,21 +16,13 @@ Usage:
 
 import argparse
 import json
-import os
+import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlencode
 
 import geopandas as gpd
 import pandas as pd
-import requests
-
-try:
-    from download_car import DownloadCar, State, Polygon
-    HAS_DOWNLOAD_CAR = True
-except ImportError:
-    HAS_DOWNLOAD_CAR = False
 
 # GeoServer WFS endpoint
 WFS_BASE = "https://geoserver.car.gov.br/geoserver/sicar/wfs"
@@ -47,6 +39,31 @@ ALL_STATES = [
 PRIORITY_STATES = ["PA", "MT", "MA", "TO", "GO", "MS", "RO", "AM", "AC", "RR", "AP"]
 
 
+def curl_get_json(url, timeout=120):
+    """Fetch JSON from a URL using curl (avoids Python SSL issues with this server)."""
+    result = subprocess.run(
+        ["curl", "-s", "--max-time", str(timeout),
+         "-H", "Accept: application/json", url],
+        capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"curl failed (exit {result.returncode}): {result.stderr.strip()}")
+    if not result.stdout.strip():
+        raise RuntimeError("curl returned empty response")
+    return json.loads(result.stdout)
+
+
+def build_wfs_url(layer, start_index=0, count=1):
+    """Build a WFS GetFeature URL."""
+    return (
+        f"{WFS_BASE}?service=WFS&version=2.0.0&request=GetFeature"
+        f"&typeName={layer}"
+        f"&startIndex={start_index}"
+        f"&count={count}"
+        f"&outputFormat=application%2Fjson"
+    )
+
+
 def download_state_wfs(state_code, out_dir, timeout=120):
     """Download CAR properties for one state via GeoServer WFS with pagination."""
     layer = f"sicar:sicar_imoveis_{state_code.lower()}"
@@ -61,18 +78,9 @@ def download_state_wfs(state_code, out_dir, timeout=120):
             return True
 
     # First, get total feature count
-    params = {
-        "service": "WFS",
-        "version": "2.0.0",
-        "request": "GetFeature",
-        "typeName": layer,
-        "count": 1,
-        "outputFormat": "application/json",
-    }
+    url = build_wfs_url(layer, start_index=0, count=1)
     try:
-        resp = requests.get(WFS_BASE, params=params, timeout=timeout)
-        resp.raise_for_status()
-        data = resp.json()
+        data = curl_get_json(url, timeout=timeout)
         total = data.get("totalFeatures", 0)
         if total == 0:
             print(f"  {state_code}: no features found on WFS")
@@ -88,20 +96,11 @@ def download_state_wfs(state_code, out_dir, timeout=120):
     page = 0
     while start < total:
         page += 1
-        params = {
-            "service": "WFS",
-            "version": "2.0.0",
-            "request": "GetFeature",
-            "typeName": layer,
-            "startIndex": start,
-            "count": WFS_PAGE_SIZE,
-            "outputFormat": "application/json",
-        }
+        url = build_wfs_url(layer, start_index=start, count=WFS_PAGE_SIZE)
 
         for attempt in range(5):
             try:
-                resp = requests.get(WFS_BASE, params=params, timeout=timeout)
-                resp.raise_for_status()
+                data = curl_get_json(url, timeout=timeout)
                 break
             except Exception as e:
                 wait = min(2 ** attempt * 10, 120)
@@ -113,7 +112,12 @@ def download_state_wfs(state_code, out_dir, timeout=120):
                     print(f"  {state_code}: giving up after 5 attempts on page {page}")
                     return False
 
-        gdf = gpd.GeoDataFrame.from_features(resp.json()["features"], crs="EPSG:4674")
+        features = data.get("features", [])
+        if not features:
+            print(f"  {state_code}: no features returned on page {page}")
+            break
+
+        gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4674")
         all_gdfs.append(gdf)
         n_fetched = len(gdf)
         start += n_fetched
@@ -127,6 +131,10 @@ def download_state_wfs(state_code, out_dir, timeout=120):
         if n_fetched < WFS_PAGE_SIZE:
             break
 
+    if not all_gdfs:
+        print(f"  {state_code}: no data collected")
+        return False
+
     # Concatenate and save
     result = pd.concat(all_gdfs, ignore_index=True)
     result = gpd.GeoDataFrame(result, geometry="geometry", crs="EPSG:4674")
@@ -135,43 +143,8 @@ def download_state_wfs(state_code, out_dir, timeout=120):
     return True
 
 
-def download_state_sicar(state_code, out_dir, max_retries=10, base_wait=60):
-    """Fallback: download via SICAR consultation portal with retry logic."""
-    if not HAS_DOWNLOAD_CAR:
-        print(f"  {state_code}: download-car package not installed, cannot use SICAR fallback")
-        return False
-
-    state_dir = Path(out_dir) / state_code
-    state_dir.mkdir(parents=True, exist_ok=True)
-
-    for attempt in range(max_retries):
-        try:
-            car = DownloadCar()
-            state_enum = getattr(State, state_code)
-            car.download_state(
-                state=state_enum,
-                polygon=Polygon.AREA_PROPERTY,
-                folder=str(state_dir),
-            )
-            print(f"  {state_code}: OK (SICAR)")
-            return True
-        except Exception as e:
-            wait = min(base_wait * (2 ** attempt), 3600)  # max 1 hour
-            print(f"  {state_code}: SICAR attempt {attempt+1}/{max_retries} failed - {e}")
-            if attempt < max_retries - 1:
-                print(f"    retrying in {wait}s...")
-                time.sleep(wait)
-
-    print(f"  {state_code}: SICAR exhausted all {max_retries} retries")
-    return False
-
-
 def download_car_data(out_dir, states=None, sample=False):
-    """Download CAR property boundaries by state.
-
-    Strategy: try GeoServer WFS first (faster, no CAPTCHA).
-    If WFS fails, fall back to SICAR portal with exponential backoff.
-    """
+    """Download CAR property boundaries by state via GeoServer WFS (using curl)."""
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
@@ -190,14 +163,7 @@ def download_car_data(out_dir, states=None, sample=False):
     for uf in target_states:
         print(f"\nDownloading CAR for {uf}...")
 
-        # Try WFS first
         if download_state_wfs(uf, out_dir):
-            downloaded.append(uf)
-            continue
-
-        # Fall back to SICAR
-        print(f"  {uf}: WFS failed, trying SICAR fallback...")
-        if download_state_sicar(uf, out_dir):
             downloaded.append(uf)
         else:
             failed.append(uf)
