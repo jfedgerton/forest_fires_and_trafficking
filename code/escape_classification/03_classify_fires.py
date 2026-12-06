@@ -407,7 +407,11 @@ def aggregate_to_municipality(classified_scars, muni_gdf):
 
 
 def load_car_for_states(car_dir, states):
-    """Load and merge CAR shapefiles for the given states."""
+    """Load and merge CAR property boundaries for the given states.
+
+    Searches car_dir/{state}/ for GeoPackage (.gpkg), Shapefile (.shp),
+    or zipped Shapefile (.zip) files, in that priority order.
+    """
     all_gdfs = []
     car_path = Path(car_dir)
 
@@ -416,19 +420,34 @@ def load_car_for_states(car_dir, states):
         if not state_dir.exists():
             continue
 
+        gpkg_files = list(state_dir.rglob("*.gpkg"))
         shp_files = list(state_dir.rglob("*.shp"))
         zip_files = list(state_dir.rglob("*.zip"))
 
-        for shp in shp_files:
+        loaded = False
+
+        for gpkg in gpkg_files:
             try:
-                gdf = gpd.read_file(shp)
+                gdf = gpd.read_file(gpkg)
                 gdf["state"] = state
                 all_gdfs.append(gdf)
-                print(f"  Loaded CAR for {state}: {len(gdf)} properties")
+                print(f"  Loaded CAR for {state}: {len(gdf)} properties ({gpkg.name})")
+                loaded = True
             except Exception as e:
-                print(f"  Error loading {shp}: {e}")
+                print(f"  Error loading {gpkg}: {e}")
 
-        if not shp_files:
+        if not loaded:
+            for shp in shp_files:
+                try:
+                    gdf = gpd.read_file(shp)
+                    gdf["state"] = state
+                    all_gdfs.append(gdf)
+                    print(f"  Loaded CAR for {state}: {len(gdf)} properties ({shp.name})")
+                    loaded = True
+                except Exception as e:
+                    print(f"  Error loading {shp}: {e}")
+
+        if not loaded:
             for zf in zip_files:
                 try:
                     gdf = gpd.read_file(f"zip://{zf}")
@@ -439,10 +458,12 @@ def load_car_for_states(car_dir, states):
                     print(f"  Error loading {zf}: {e}")
 
     if not all_gdfs:
+        print("  WARNING: No CAR data loaded for any state")
         return gpd.GeoDataFrame()
 
+    first_crs = all_gdfs[0].crs
     merged = pd.concat(all_gdfs, ignore_index=True)
-    return gpd.GeoDataFrame(merged)
+    return gpd.GeoDataFrame(merged, geometry="geometry", crs=first_crs)
 
 
 def parse_hdf_filename(hdf_path):
