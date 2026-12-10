@@ -49,6 +49,11 @@ cat(sprintf("fixest threads: %d\n", getFixest_nthreads()))
 cat("\n=== Loading data ===\n")
 
 stopifnot(file.exists(PANEL_PATH))
+# Provenance: no repo script writes analysis_panel.csv.gz under this exact name,
+# so log its hash to tie every run to the exact input file.
+PANEL_MD5 <- unname(tools::md5sum(PANEL_PATH))
+cat(sprintf("Panel file: %s\n", PANEL_PATH))
+cat(sprintf("Panel md5: %s\n", PANEL_MD5))
 panel <- fread(cmd = paste("gzip -dc", shQuote(PANEL_PATH)))
 cat(sprintf("Panel: %d rows, %d cols\n", nrow(panel), ncol(panel)))
 
