@@ -89,6 +89,41 @@ n_dup_escape <- sum(duplicated(escape, by = key_cols))
 if (n_dup_panel > 0)  stop(sprintf("Panel has %d duplicate (code_muni, year, quarter) keys", n_dup_panel))
 if (n_dup_escape > 0) stop(sprintf("Escape has %d duplicate (code_muni, year, quarter) keys", n_dup_escape))
 
+# Municipality code length must agree (e.g. 7-digit IBGE on both sides)
+len_panel  <- sort(unique(nchar(as.character(panel$code_muni))))
+len_escape <- sort(unique(nchar(as.character(escape$code_muni))))
+if (length(len_panel) != 1 || length(len_escape) != 1 || len_panel != len_escape) {
+  stop(sprintf("Municipality code length mismatch: panel %s digits, escape %s digits",
+               paste(len_panel, collapse = "/"), paste(len_escape, collapse = "/")))
+}
+
+# Match rate: escape municipalities found in the panel, and vice versa (C-001)
+esc_munis   <- unique(escape$code_muni)
+panel_munis <- unique(panel$code_muni)
+n_esc_match <- sum(esc_munis %in% panel_munis)
+cat(sprintf("Escape munis matched in panel: %d / %d (%.2f%%)\n",
+            n_esc_match, length(esc_munis), 100 * n_esc_match / length(esc_munis)))
+if (n_esc_match < length(esc_munis)) {
+  cat(sprintf("  Unmatched escape munis (first 20): %s\n",
+              paste(head(setdiff(esc_munis, panel_munis), 20), collapse = ", ")))
+}
+cat(sprintf("Panel munis with >= 1 escape row: %d / %d\n",
+            sum(panel_munis %in% esc_munis), length(panel_munis)))
+
+# Failed MODIS tiles: report loudly (rows are zero-filled sums over successful tiles)
+if ("n_failed_tiles" %in% names(escape)) {
+  n_fail_rows <- escape[n_failed_tiles > 0, .N]
+  if (n_fail_rows > 0) {
+    cat(sprintf("WARNING: %d escape rows with n_failed_tiles > 0, in year-quarters: %s\n",
+                n_fail_rows,
+                paste(unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)]), collapse = ", ")))
+  } else {
+    cat("n_failed_tiles: 0 in all escape rows\n")
+  }
+} else {
+  cat("WARNING: escape file has no n_failed_tiles column; failed-tile months cannot be identified\n")
+}
+
 # Column-name collisions: a shared non-key column would get .x/.y suffixes
 shared_cols <- intersect(setdiff(names(panel), key_cols), setdiff(names(escape), key_cols))
 if (length(shared_cols) > 0) {
@@ -104,9 +139,26 @@ stopifnot(nrow(merged) == nrow(panel))
 cat(sprintf("Merged (all years): %d rows (= panel rows)\n", nrow(merged)))
 # Upper bound: last year covered by the escape classifier (C-122)
 ESC_YEAR_MAX <- max(escape$year)
-merged_esc <- merged[year >= 2012 & year <= ESC_YEAR_MAX]
+# Lower bound: first year covered by the escape classifier (C-001)
+ESC_YEAR_MIN <- min(escape$year)
+merged_esc <- merged[year >= 2012 & year >= ESC_YEAR_MIN & year <= ESC_YEAR_MAX]
+cat(sprintf("Escape year coverage: %d-%d\n", ESC_YEAR_MIN, ESC_YEAR_MAX))
 cat(sprintf("Merged (2012-%d): %d rows (%d panel rows after %d dropped)\n",
             ESC_YEAR_MAX, nrow(merged_esc), merged[year > ESC_YEAR_MAX, .N], ESC_YEAR_MAX))
+
+# Every year-quarter in the sample must have escape rows; a quarter with none
+# means the classifier did not run (or all tiles failed), not "no fire".
+yq_sample <- unique(merged_esc[, paste0(year, "Q", quarter)])
+yq_escape <- unique(escape[, paste0(year, "Q", quarter)])
+yq_missing <- setdiff(yq_sample, yq_escape)
+if (length(yq_missing) > 0) {
+  stop(sprintf("Year-quarters in the sample with no escape rows: %s",
+               paste(sort(yq_missing), collapse = ", ")))
+}
+# Match rate by year (share of panel rows with an escape row)
+match_by_year <- merged_esc[, .(rows = .N, with_escape_row = sum(!is.na(n_total_scars))), by = year]
+cat("Panel rows with an escape row, by year:\n")
+print(match_by_year[order(year)])
 
 # Fill NAs in escape variables with 0 (no fire = zero)
 escape_vars <- c("n_total_scars", "n_escaped_scars", "n_contained_scars",
