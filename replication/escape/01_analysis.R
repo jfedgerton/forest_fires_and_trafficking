@@ -192,7 +192,10 @@ for (i in seq_along(count_dvs)) {
 
       fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
                     data = boot_dt)
-      boot_dt[, resid_fs := residuals(fs_b)]
+      # na.rm = FALSE pads rows dropped by feols (singletons) with NA
+      res_b <- residuals(fs_b, na.rm = FALSE)
+      stopifnot(length(res_b) == nrow(boot_dt))
+      boot_dt[, resid_fs := res_b]
 
       cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
                      data = boot_dt, cluster = ~code_muni + yq)
@@ -210,7 +213,9 @@ for (i in seq_along(count_dvs)) {
   # Full-sample point estimate
   fs_full <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
                    data = merged_esc)
-  merged_esc[, resid_fs_full := residuals(fs_full)]
+  res_full <- residuals(fs_full, na.rm = FALSE)
+  stopifnot(length(res_full) == nrow(merged_esc))
+  merged_esc[, resid_fs_full := res_full]
 
   cf_full <- tryCatch(
     fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs_full | code_muni + yq")),
