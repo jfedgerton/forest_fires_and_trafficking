@@ -172,20 +172,29 @@ for (v in escape_vars) {
   }
 }
 
-# Drop NAs in outcomes
-merged_esc <- merged_esc[!is.na(tf_binary) & !is.na(ue_binary)]
-cat(sprintf("After NA drop: %d rows\n", nrow(merged_esc)))
+# Outcome lists
+count_dvs  <- c("tf_count", "ue_count")
+log1p_dvs  <- c("tf_log1p", "ue_log1p")
+binary_dvs <- c("tf_binary", "ue_binary")
+
+# Common complete-case sample for ALL models (C-011): every outcome, the
+# instrument and every treatment/control variable used in 01-03.
+model_vars <- c(count_dvs, log1p_dvs, binary_dvs, "vpd_max_q",
+                "escaped_area_km2", "contained_area_km2", "total_fire_area_km2",
+                "uncovered_area_km2", "max_properties_crossed", "escaped_intensive")
+stopifnot(all(model_vars %in% names(merged_esc)))
+cat("NA counts in model variables before the complete-case drop:\n")
+print(merged_esc[, lapply(.SD, function(x) sum(is.na(x))), .SDcols = model_vars])
+n_before_cc <- nrow(merged_esc)
+merged_esc <- merged_esc[complete.cases(merged_esc[, ..model_vars])]
+cat(sprintf("Common complete-case sample: %d rows (%d dropped)\n",
+            nrow(merged_esc), n_before_cc - nrow(merged_esc)))
 
 # FE variable
 merged_esc[, yq := paste0(year, "Q", quarter)]
 
 # State code (first 2 digits of municipality code)
 merged_esc[, state_code := as.integer(substr(as.character(code_muni), 1, 2))]
-
-# Outcome lists
-count_dvs  <- c("tf_count", "ue_count")
-log1p_dvs  <- c("tf_log1p", "ue_log1p")
-binary_dvs <- c("tf_binary", "ue_binary")
 
 cat(sprintf("Data ready: %d muni-quarters, %d unique munis, %d unique states\n",
             nrow(merged_esc),
