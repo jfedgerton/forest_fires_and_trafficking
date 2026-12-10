@@ -223,9 +223,19 @@ if (file.exists(cf_file)) {
     }
   }
 
+  # Valid (not requested) replications, saved by 01_analysis.R (C-003)
+  valid_cells <- character(0)
+  for (nm in c("tf", "ue")) {
+    bm <- cf_boot[[nm]]
+    if (is.null(bm) || is.null(attr(bm, "n_valid"))) {
+      stop(sprintf("cf_bootstrap_results.rds has no n_valid for '%s'; rerun 01_analysis.R", nm))
+    }
+    valid_cells <- c(valid_cells, sprintf("\\multicolumn{2}{c}{%d / %d}",
+                                          attr(bm, "n_valid"), attr(bm, "n_boot")))
+  }
   tex_lines <- c(tex_lines,
     "\\midrule",
-    sprintf("Bootstrap replications & \\multicolumn{4}{c}{%d} \\\\", N_BOOT),
+    sprintf("Valid bootstrap replications & %s & %s \\\\", valid_cells[1], valid_cells[2]),
     "Clustering & \\multicolumn{4}{c}{Municipality} \\\\",
     "\\bottomrule",
     "\\end{tabular}",

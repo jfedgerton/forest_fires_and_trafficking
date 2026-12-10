@@ -1,0 +1,93 @@
+# C-003: failed fits must not vanish silently.
+#  - CF bootstrap: failures logged, valid count saved with the results,
+#    stop() if < 95% of draws are valid; 04 reports the valid count.
+#  - LOO-by-state summary: no "all significant" claim when fits failed/absent.
+#  - Tipping points: errors logged and the run stops if any are missing.
+args_all <- commandArgs(trailingOnly = FALSE)
+test_dir <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args_all, value = TRUE))))
+source(file.path(test_dir, "helper_synth.R"))
+cat("test_C003\n")
+
+# (1) Clean data: valid count saved as attributes and printed in tab_cf_poisson.tex
+base <- new_base("c003a"); write_synth(base, make_synth())
+r <- run_master(base, "analysis", save = c("all_models"))
+check(r$status == 0, "(1) analysis runs")
+bf <- file.path(base, "replication/escape/output/cf_bootstrap_results.rds")
+cb <- if (file.exists(bf)) readRDS(bf) else NULL
+for (lab in c("tf", "ue")) {
+  m <- cb[[lab]]
+  nv_hand <- if (is.null(m)) NA else sum(!is.na(m[, "escaped_area_km2"]))
+  check(!is.null(m) && identical(attr(m, "n_valid"), as.integer(nv_hand)) &&
+          identical(attr(m, "n_boot"), 500L),
+        sprintf("(1) %s: n_valid / n_boot attributes saved and equal hand count", lab))
+}
+# 04 is evaluated block-wise: its TABLE 2 etable call fails under fixest 0.14.2
+# (fitstat 'r2.within'), an unrelated pre-existing issue.
+env1 <- new.env()
+env1$OUT_DIR <- file.path(base, "replication/escape/output")
+env1$tab_dir <- file.path(env1$OUT_DIR, "tables"); dir.create(env1$tab_dir, showWarnings = FALSE)
+env1$N_BOOT <- 500L
+env1$all_models <- r$objs$all_models
+env1$write_tex <- function(et, filename) writeLines(et, file.path(env1$tab_dir, filename))
+try(eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 5: CF IV-POISSON", "^# TABLE 6: HORSE RACE", env1))
+tex <- file.path(env1$tab_dir, "tab_cf_poisson.tex")
+tl <- if (file.exists(tex)) readLines(tex) else character(0)
+check(any(grepl("Valid bootstrap replications", tl)) && any(grepl("500 / 500", tl, fixed = TRUE)),
+      "(1) CF table reports valid / requested replications")
+
+# (2) Outcome nonzero in only one municipality: ~37% of draws omit it -> fepois
+#     fails -> below 95% valid -> stop(), with failures logged
+sd <- make_synth()
+keep <- min(sd$panel$code_muni_7)
+sd$panel[code_muni_7 != keep, `:=`(tf_count = 0L, tf_log1p = 0, tf_binary = 0L)]
+base <- new_base("c003b"); write_synth(base, sd)
+r <- run_master(base, "analysis")
+check(r$status != 0 && any(grepl("valid bootstrap draws", r$out, ignore.case = TRUE)),
+      "(2) < 95% valid draws -> stop()")
+check(any(grepl("Bootstrap failure", r$out, fixed = TRUE)), "(2) failure messages logged")
+
+# (3) LOO summary guard (evaluated from 02_robustness.R on hand-built inputs)
+f02 <- file.path(ESC_DIR, "02_robustness.R")
+mk_loo <- function(n_states_ok, pvals) {
+  data.table(state_dropped = seq_len(n_states_ok), dv = "tf", spec = "iv_count",
+             coef_escaped = 0.1, se_escaped = 0.01, pval_escaped = pvals, n_obs = 100L)
+}
+fake_iv <- feols(y ~ 1 | f | x ~ z, data = data.frame(y = rnorm(50), x = rnorm(50), z = rnorm(50), f = rep(1:5, 10)))
+names(fake_iv$coefficients) <- "fit_escaped_area_km2"
+env <- new.env()
+env$all_models <- list(iv_count_tf = fake_iv, iv_count_ue = fake_iv)
+env$states <- 1:3
+env$loo_results <- mk_loo(0, numeric(0))[0]
+env$loo_failures <- data.table(state_dropped = integer(), dv = character(), spec = character(), error = character())
+out <- capture.output(try(eval_block(f02, "^# Summary", "^# Save robust models", env), silent = TRUE))
+check(!any(grepl("All significant at .05: TRUE", out, fixed = TRUE)),
+      "(3a) zero successful LOO fits -> no 'All significant: TRUE'")
+env$loo_results <- mk_loo(2, c(0.01, 0.02))
+env$loo_failures <- data.table(state_dropped = 3L, dv = "tf", spec = "iv_count", error = "boom")
+out <- capture.output(try(eval_block(f02, "^# Summary", "^# Save robust models", env), silent = TRUE))
+check(!any(grepl("All significant at .05: TRUE", out, fixed = TRUE)) &&
+        any(grepl("2 / 3", out, fixed = TRUE)),
+      "(3b) 2 of 3 states fitted -> reports 2 / 3, no complete-coverage claim")
+env$loo_results <- mk_loo(3, c(0.01, 0.02, 0.03))
+env$loo_failures <- env$loo_failures[0]
+out <- capture.output(eval_block(f02, "^# Summary", "^# Save robust models", env))
+check(any(grepl("All significant at .05: TRUE", out, fixed = TRUE)),
+      "(3c) all states fitted and significant -> TRUE reported")
+
+# (4) Tipping points: an error in tipping_points() must not be dropped silently
+f03 <- file.path(ESC_DIR, "03_stress_test.R")
+env <- new.env()
+env$OUT_DIR <- new_base("c003d")
+env$error_grid <- c(0, 0.25, 0.5, 1, 2)
+env$stress_results <- list(treat_a = list(ok = TRUE), treat_b = list(ok = FALSE))
+env$tipping_points <- function(s, ...) {
+  if (!s$ok) stop("mock tipping failure")
+  data.frame(parameter = "error_sd", tipping_value = 0.5, .scenario = 3L, probability = 0.6, n = 100L)
+}
+res4 <- tryCatch({
+  out4 <- capture.output(eval_block(f03, "^tp_results <- list", "Tipping-point summary saved", env))
+  "no error"
+}, error = function(e) conditionMessage(e))
+check(grepl("tipping", res4, ignore.case = TRUE) && res4 != "no error",
+      "(4) a failed tipping_points() call stops the run")
+finish("test_C003")

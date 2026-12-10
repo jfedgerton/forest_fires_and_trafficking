@@ -318,6 +318,9 @@ loo_results <- data.table(
   pval_escaped = numeric(),
   n_obs = integer()
 )
+# Failed LOO fits are recorded, not dropped silently (C-003)
+loo_failures <- data.table(state_dropped = integer(), dv = character(),
+                           spec = character(), error = character())
 
 for (st in states) {
   sub_dt <- merged_esc[state_code != st]
@@ -331,7 +334,11 @@ for (st in states) {
     mod_c <- tryCatch(
       feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
             data = sub_dt, cluster = ~code_muni + yq),
-      error = function(e) NULL)
+      error = function(e) {
+        loo_failures <<- rbind(loo_failures, data.table(
+          state_dropped = st, dv = label, spec = "iv_count", error = conditionMessage(e)))
+        NULL
+      })
 
     if (!is.null(mod_c)) {
       loo_results <- rbind(loo_results, data.table(
@@ -346,7 +353,11 @@ for (st in states) {
     mod_b <- tryCatch(
       feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
             data = sub_dt, cluster = ~code_muni + yq),
-      error = function(e) NULL)
+      error = function(e) {
+        loo_failures <<- rbind(loo_failures, data.table(
+          state_dropped = st, dv = label, spec = "iv_binary", error = conditionMessage(e)))
+        NULL
+      })
 
     if (!is.null(mod_b)) {
       loo_results <- rbind(loo_results, data.table(
@@ -360,21 +371,41 @@ for (st in states) {
 }
 
 fwrite(loo_results, file.path(OUT_DIR, "leave_one_out_state.csv"))
+fwrite(loo_failures, file.path(OUT_DIR, "leave_one_out_state_failures.csv"))
+if (nrow(loo_failures) > 0) {
+  cat(sprintf("  WARNING: %d LOO fits failed:\n", nrow(loo_failures)))
+  print(loo_failures)
+}
 
 # Summary
 cat("\n  LOO summary (IV count, TF):\n")
 loo_tf <- loo_results[dv == "tf" & spec == "iv_count"]
 cat(sprintf("    Full-sample coef: %.6f\n",
             coef(all_models[["iv_count_tf"]])["fit_escaped_area_km2"]))
-cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf$coef_escaped), max(loo_tf$coef_escaped)))
-cat(sprintf("    All significant at .05: %s\n", all(loo_tf$pval_escaped < 0.05)))
+cat(sprintf("    States fitted: %d / %d\n", nrow(loo_tf), length(states)))
+if (nrow(loo_tf) > 0) {
+  cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf$coef_escaped), max(loo_tf$coef_escaped)))
+} else {
+  cat("    LOO range: no successful fits\n")
+}
+if (nrow(loo_tf) == length(states)) {
+  cat(sprintf("    All significant at .05: %s\n", all(loo_tf$pval_escaped < 0.05)))
+} else {
+  cat(sprintf("    All significant at .05: not evaluated (%d of %d state fits missing)\n",
+              length(states) - nrow(loo_tf), length(states)))
+}
 cat(sprintf("    States where p > .05: %s\n",
             paste(loo_tf[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
 if (nrow(loo_tf[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 
 cat("\n  LOO summary (IV binary, TF):\n")
 loo_tf_b <- loo_results[dv == "tf" & spec == "iv_binary"]
-cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf_b$coef_escaped), max(loo_tf_b$coef_escaped)))
+cat(sprintf("    States fitted: %d / %d\n", nrow(loo_tf_b), length(states)))
+if (nrow(loo_tf_b) > 0) {
+  cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf_b$coef_escaped), max(loo_tf_b$coef_escaped)))
+} else {
+  cat("    LOO range: no successful fits\n")
+}
 cat(sprintf("    States where p > .05: %s\n",
             paste(loo_tf_b[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
 if (nrow(loo_tf_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")

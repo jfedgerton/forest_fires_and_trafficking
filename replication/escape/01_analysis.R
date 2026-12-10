@@ -182,6 +182,7 @@ for (i in seq_along(count_dvs)) {
                  dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
 
   munis <- unique(merged_esc$code_muni)
+  boot_fail_msgs <- character(0)
 
   for (b in seq_len(N_BOOT)) {
     tryCatch({
@@ -199,16 +200,33 @@ for (i in seq_along(count_dvs)) {
 
       cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
                      data = boot_dt, cluster = ~code_muni + yq)
+      if (!isTRUE(cf_b$convStatus)) stop("second-stage fepois did not converge")
 
       bmat[b, "escaped_area_km2"] <- coef(cf_b)["escaped_area_km2"]
       bmat[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
-    }, error = function(e) {})
+    }, error = function(e) {
+      boot_fail_msgs <<- c(boot_fail_msgs, conditionMessage(e))
+    })
 
     if (b %% 25 == 0) gc()
     if (b %% 100 == 0) cat(sprintf("    iteration %d\n", b))
   }
 
+  # Valid-draw accounting (C-003): saved with the results, logged, enforced
+  n_valid <- sum(!is.na(bmat[, "escaped_area_km2"]))
+  attr(bmat, "n_valid") <- as.integer(n_valid)
+  attr(bmat, "n_boot")  <- as.integer(N_BOOT)
+  attr(bmat, "fail_messages") <- boot_fail_msgs
   boot_results[[label]] <- bmat
+  cat(sprintf("  Valid bootstrap iterations: %d / %d\n", n_valid, N_BOOT))
+  if (length(boot_fail_msgs) > 0) {
+    cat(sprintf("  Bootstrap failures: %d. Bootstrap failure messages (count):\n", length(boot_fail_msgs)))
+    print(table(boot_fail_msgs))
+  }
+  if (n_valid < 0.95 * N_BOOT) {
+    stop(sprintf("CF bootstrap (%s): only %d / %d valid bootstrap draws (< 95%%)",
+                 label, n_valid, N_BOOT))
+  }
 
   # Full-sample point estimate
   fs_full <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
@@ -223,9 +241,6 @@ for (i in seq_along(count_dvs)) {
     error = function(e) { cat("  CF full error:", e$message, "\n"); NULL })
 
   if (!is.null(cf_full)) {
-    valid <- sum(!is.na(bmat[, "escaped_area_km2"]))
-    cat(sprintf("  Valid bootstrap iterations: %d / %d\n", valid, N_BOOT))
-
     pe_esc <- coef(cf_full)["escaped_area_km2"]
     pe_res <- coef(cf_full)["resid_fs_full"]
     boot_se_esc <- sd(bmat[, "escaped_area_km2"], na.rm = TRUE)

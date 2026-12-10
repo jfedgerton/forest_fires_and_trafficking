@@ -236,13 +236,23 @@ for (nm in names(stress_results)) {
 
   tp <- tryCatch(
     tipping_points(s, "error_sd", criterion = "significance", probability = 0.5),
-    error = function(e) NULL)
+    error = function(e) {
+      cat(sprintf("  tipping_points error for %s: %s\n", nm, conditionMessage(e)))
+      NULL
+    })
 
   if (!is.null(tp)) {
     tp_results[[nm]] <- tp
     cat(sprintf("  %-40s tipping SD = %s\n", nm,
                 if (nrow(tp) > 0) sprintf("%.3f", tp$tipping_value[1]) else "none found"))
   }
+}
+
+# Every non-NULL stress result must have a tipping-point result (C-003)
+n_stress_ok <- sum(!sapply(stress_results, is.null))
+if (length(tp_results) < n_stress_ok) {
+  stop(sprintf("tipping_points failed for %d of %d stress results (see log above)",
+               n_stress_ok - length(tp_results), n_stress_ok))
 }
 
 # Save everything
