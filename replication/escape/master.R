@@ -18,7 +18,10 @@ cat(sprintf("Working directory: %s\n", getwd()))
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-BASE_DIR   <- "/storage/work/jfe4/forest_fires_and_trafficking"
+# BASE_DIR defaults to the Roar project root; ESCAPE_BASE_DIR overrides it
+# (used by tests/ to run against synthetic data).
+BASE_DIR   <- Sys.getenv("ESCAPE_BASE_DIR",
+                         unset = "/storage/work/jfe4/forest_fires_and_trafficking")
 PANEL_PATH <- file.path(BASE_DIR, "analysis_panel.csv.gz")
 ESCAPE_PATH <- file.path(BASE_DIR, "code/escape_classification/output/escape/escape_quarterly.csv")
 OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
@@ -46,7 +49,7 @@ cat(sprintf("fixest threads: %d\n", getFixest_nthreads()))
 cat("\n=== Loading data ===\n")
 
 stopifnot(file.exists(PANEL_PATH))
-panel <- fread(cmd = paste("zcat", PANEL_PATH))
+panel <- fread(cmd = paste("gzip -dc", shQuote(PANEL_PATH)))
 cat(sprintf("Panel: %d rows, %d cols\n", nrow(panel), ncol(panel)))
 
 stopifnot(file.exists(ESCAPE_PATH))
@@ -106,9 +109,18 @@ cat(sprintf("Data ready: %d muni-quarters, %d unique munis, %d unique states\n",
 args <- commandArgs(trailingOnly = TRUE)
 run_all <- length(args) == 0
 
+# Directory of this master.R: from --file= under Rscript, from source() otherwise.
+# Never fall back to a hard-coded path (it could source a stale copy).
+file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
 ofile <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
-script_dir <- dirname(if (!is.null(ofile)) ofile else ".")
-if (script_dir == ".") script_dir <- file.path(BASE_DIR, "replication/escape")
+if (length(file_arg) == 1) {
+  script_dir <- dirname(normalizePath(sub("^--file=", "", file_arg)))
+} else if (!is.null(ofile)) {
+  script_dir <- dirname(normalizePath(ofile))
+} else {
+  stop("Cannot determine master.R location: run with Rscript master.R or source('master.R').")
+}
+cat(sprintf("Script dir: %s\n", script_dir))
 
 run_script <- function(script_name) {
   path <- file.path(script_dir, script_name)
