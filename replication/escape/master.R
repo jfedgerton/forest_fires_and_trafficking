@@ -102,8 +102,11 @@ merged <- merge(panel, escape,
                 all.x = TRUE)
 stopifnot(nrow(merged) == nrow(panel))
 cat(sprintf("Merged (all years): %d rows (= panel rows)\n", nrow(merged)))
-merged_esc <- merged[year >= 2012]
-cat(sprintf("Merged (2012+): %d rows\n", nrow(merged_esc)))
+# Upper bound: last year covered by the escape classifier (C-122)
+ESC_YEAR_MAX <- max(escape$year)
+merged_esc <- merged[year >= 2012 & year <= ESC_YEAR_MAX]
+cat(sprintf("Merged (2012-%d): %d rows (%d panel rows after %d dropped)\n",
+            ESC_YEAR_MAX, nrow(merged_esc), merged[year > ESC_YEAR_MAX, .N], ESC_YEAR_MAX))
 
 # Fill NAs in escape variables with 0 (no fire = zero)
 escape_vars <- c("n_total_scars", "n_escaped_scars", "n_contained_scars",
