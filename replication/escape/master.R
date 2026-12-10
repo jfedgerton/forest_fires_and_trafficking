@@ -89,6 +89,13 @@ n_dup_escape <- sum(duplicated(escape, by = key_cols))
 if (n_dup_panel > 0)  stop(sprintf("Panel has %d duplicate (code_muni, year, quarter) keys", n_dup_panel))
 if (n_dup_escape > 0) stop(sprintf("Escape has %d duplicate (code_muni, year, quarter) keys", n_dup_escape))
 
+# Column-name collisions: a shared non-key column would get .x/.y suffixes
+shared_cols <- intersect(setdiff(names(panel), key_cols), setdiff(names(escape), key_cols))
+if (length(shared_cols) > 0) {
+  stop(sprintf("Column-name collision between panel and escape: %s",
+               paste(shared_cols, collapse = ", ")))
+}
+
 # Merge
 merged <- merge(panel, escape,
                 by = c("code_muni", "year", "quarter"),
