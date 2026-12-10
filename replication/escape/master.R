@@ -76,10 +76,25 @@ escape[, year := as.integer(year)]
 panel[, quarter := as.integer(quarter)]
 escape[, quarter := as.integer(quarter)]
 
+# Merge-key validity and uniqueness (fail loudly)
+key_cols <- c("code_muni", "year", "quarter")
+for (k in key_cols) {
+  if (anyNA(panel[[k]]))  stop(sprintf("Panel has NA merge key '%s' (%d rows) after integer coercion",
+                                       k, sum(is.na(panel[[k]]))))
+  if (anyNA(escape[[k]])) stop(sprintf("Escape has NA merge key '%s' (%d rows) after integer coercion",
+                                       k, sum(is.na(escape[[k]]))))
+}
+n_dup_panel  <- sum(duplicated(panel,  by = key_cols))
+n_dup_escape <- sum(duplicated(escape, by = key_cols))
+if (n_dup_panel > 0)  stop(sprintf("Panel has %d duplicate (code_muni, year, quarter) keys", n_dup_panel))
+if (n_dup_escape > 0) stop(sprintf("Escape has %d duplicate (code_muni, year, quarter) keys", n_dup_escape))
+
 # Merge
 merged <- merge(panel, escape,
                 by = c("code_muni", "year", "quarter"),
                 all.x = TRUE)
+stopifnot(nrow(merged) == nrow(panel))
+cat(sprintf("Merged (all years): %d rows (= panel rows)\n", nrow(merged)))
 merged_esc <- merged[year >= 2012]
 cat(sprintf("Merged (2012+): %d rows\n", nrow(merged_esc)))
 
