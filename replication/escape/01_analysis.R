@@ -1,0 +1,330 @@
+# =============================================================================
+# 01_analysis.R â Main Escape Mechanism Models
+# =============================================================================
+# Expects: merged_esc, count_dvs, log1p_dvs, binary_dvs, N_BOOT, OUT_DIR
+# from master.R
+# =============================================================================
+
+cat("\n\n============================================\n")
+cat("01_ANALYSIS: MAIN ESCAPE MECHANISM MODELS\n")
+cat("============================================\n\n")
+
+# Storage for all model objects (used by 04_tables.R)
+all_models <- list()
+
+# =============================================================================
+# PART A: NAIVE OLS/PPML  (outcome ~ escaped_area_km2 | code_muni + yq)
+# =============================================================================
+cat("--- PART A: NAIVE OLS/PPML ---\n")
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_l <- log1p_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  cat(sprintf("\n  Outcome family: %s\n", toupper(label)))
+
+  # With singleton removal (default)
+  all_models[[paste0("naive_ols_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    OLS count error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("naive_ols_log1p_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_l, "~ escaped_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    OLS log1p error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("naive_ppml_", label)]] <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    PPML error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("naive_ols_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    OLS binary error:", e$message, "\n"); NULL })
+
+  # Without singleton removal
+  all_models[[paste0("naive_ols_count_nosing_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    OLS count nosing error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("naive_ppml_nosing_", label)]] <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    PPML nosing error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("naive_ols_binary_nosing_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    OLS binary nosing error:", e$message, "\n"); NULL })
+}
+
+# Print naive results
+naive_mods <- all_models[grep("^naive_.*_tf$", names(all_models))]
+naive_mods <- naive_mods[!sapply(naive_mods, is.null)]
+if (length(naive_mods) > 0) {
+  cat("\n--- Naive estimates (TF outcomes, singleton removal) ---\n")
+  print(etable(naive_mods, se.below = TRUE))
+}
+
+# =============================================================================
+# PART B: FIRST STAGE  (vpd_max_q -> fire types, OLS)
+# =============================================================================
+cat("\n--- PART B: FIRST STAGE ---\n")
+
+all_models[["fs_escaped"]] <- tryCatch(
+  feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq),
+  error = function(e) { cat("  FS escaped error:", e$message, "\n"); NULL })
+
+all_models[["fs_contained"]] <- tryCatch(
+  feols(contained_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq),
+  error = function(e) { cat("  FS contained error:", e$message, "\n"); NULL })
+
+all_models[["fs_total"]] <- tryCatch(
+  feols(total_fire_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq),
+  error = function(e) { cat("  FS total error:", e$message, "\n"); NULL })
+
+# Without singleton removal
+all_models[["fs_escaped_nosing"]] <- tryCatch(
+  feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+  error = function(e) { cat("  FS escaped nosing error:", e$message, "\n"); NULL })
+
+all_models[["fs_contained_nosing"]] <- tryCatch(
+  feols(contained_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+  error = function(e) { cat("  FS contained nosing error:", e$message, "\n"); NULL })
+
+all_models[["fs_total_nosing"]] <- tryCatch(
+  feols(total_fire_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+  error = function(e) { cat("  FS total nosing error:", e$message, "\n"); NULL })
+
+fs_mods <- list(all_models[["fs_escaped"]], all_models[["fs_contained"]], all_models[["fs_total"]])
+fs_mods <- fs_mods[!sapply(fs_mods, is.null)]
+if (length(fs_mods) > 0) {
+  cat("\n--- First stage summary ---\n")
+  print(etable(fs_mods,
+               headers = c("Escaped Area", "Contained Area", "Total Area"),
+               se.below = TRUE))
+}
+
+# =============================================================================
+# PART C: 2SLS IV  (escaped_area_km2 instrumented by vpd_max_q)
+# =============================================================================
+cat("\n--- PART C: 2SLS IV ---\n")
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_l <- log1p_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  cat(sprintf("\n  IV outcome family: %s\n", toupper(label)))
+
+  all_models[[paste0("iv_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    IV count error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("iv_log1p_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_l, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    IV log1p error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("iv_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    IV binary error:", e$message, "\n"); NULL })
+
+  # Without singleton removal
+  all_models[[paste0("iv_count_nosing_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    IV count nosing error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("iv_binary_nosing_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    IV binary nosing error:", e$message, "\n"); NULL })
+}
+
+# Print IV results
+iv_mods_tf <- all_models[grep("^iv_.*_tf$", names(all_models))]
+iv_mods_tf <- iv_mods_tf[!sapply(iv_mods_tf, is.null)]
+if (length(iv_mods_tf) > 0) {
+  cat("\n--- 2SLS IV (TF outcomes) ---\n")
+  print(etable(iv_mods_tf, se.below = TRUE))
+}
+
+# =============================================================================
+# PART D: CONTROL FUNCTION IV-POISSON (Wooldridge 2015)
+# =============================================================================
+cat("\n--- PART D: CF IV-POISSON (N_BOOT =", N_BOOT, ") ---\n")
+
+boot_results <- list()
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  cat(sprintf("\n  CF-Poisson: %s (%d bootstraps)\n", toupper(label), N_BOOT))
+
+  # Bootstrap coefficient storage
+  bmat <- matrix(NA_real_, nrow = N_BOOT, ncol = 2,
+                 dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
+
+  munis <- unique(merged_esc$code_muni)
+
+  for (b in seq_len(N_BOOT)) {
+    tryCatch({
+      boot_munis <- sample(munis, replace = TRUE)
+      # Proper cluster bootstrap: duplicate rows for multiply-drawn munis
+      boot_key <- data.table(code_muni = boot_munis, boot_id = seq_along(boot_munis))
+      boot_dt <- merged_esc[boot_key, on = "code_muni", allow.cartesian = TRUE]
+
+      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
+                    data = boot_dt)
+      boot_dt[, resid_fs := residuals(fs_b)]
+
+      cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
+                     data = boot_dt, cluster = ~code_muni + yq)
+
+      bmat[b, "escaped_area_km2"] <- coef(cf_b)["escaped_area_km2"]
+      bmat[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
+    }, error = function(e) {})
+
+    if (b %% 25 == 0) gc()
+    if (b %% 100 == 0) cat(sprintf("    iteration %d\n", b))
+  }
+
+  boot_results[[label]] <- bmat
+
+  # Full-sample point estimate
+  fs_full <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
+                   data = merged_esc)
+  merged_esc[, resid_fs_full := residuals(fs_full)]
+
+  cf_full <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs_full | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  CF full error:", e$message, "\n"); NULL })
+
+  if (!is.null(cf_full)) {
+    valid <- sum(!is.na(bmat[, "escaped_area_km2"]))
+    cat(sprintf("  Valid bootstrap iterations: %d / %d\n", valid, N_BOOT))
+
+    pe_esc <- coef(cf_full)["escaped_area_km2"]
+    pe_res <- coef(cf_full)["resid_fs_full"]
+    boot_se_esc <- sd(bmat[, "escaped_area_km2"], na.rm = TRUE)
+    boot_se_res <- sd(bmat[, "resid_fs"], na.rm = TRUE)
+
+    cat(sprintf("  escaped_area_km2: coef=%.6e, boot_SE=%.6e, t=%.3f, p=%.4f\n",
+                pe_esc, boot_se_esc, pe_esc/boot_se_esc,
+                2 * pnorm(-abs(pe_esc/boot_se_esc))))
+    cat(sprintf("  resid_fs (endogeneity test): coef=%.6e, boot_SE=%.6e, t=%.3f, p=%.4f\n",
+                pe_res, boot_se_res, pe_res/boot_se_res,
+                2 * pnorm(-abs(pe_res/boot_se_res))))
+
+    ci_esc <- quantile(bmat[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
+    cat(sprintf("  escaped_area 95%% CI: [%.6e, %.6e]\n", ci_esc[1], ci_esc[2]))
+
+    all_models[[paste0("cf_poisson_", label)]] <- cf_full
+  }
+
+  merged_esc[, resid_fs_full := NULL]
+}
+
+# Save bootstrap results
+saveRDS(boot_results, file.path(OUT_DIR, "cf_bootstrap_results.rds"))
+
+# =============================================================================
+# PART E: HORSE RACE (escaped + contained simultaneously)
+# =============================================================================
+cat("\n--- PART E: HORSE RACE ---\n")
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  cat(sprintf("\n  Horse race: %s\n", toupper(label)))
+
+  all_models[[paste0("hr_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    OLS count error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("hr_ppml_", label)]] <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    PPML error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("hr_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("    OLS binary error:", e$message, "\n"); NULL })
+
+  # Without singleton removal
+  all_models[[paste0("hr_count_nosing_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    OLS count nosing error:", e$message, "\n"); NULL })
+
+  all_models[[paste0("hr_ppml_nosing_", label)]] <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
+    error = function(e) { cat("    PPML nosing error:", e$message, "\n"); NULL })
+}
+
+# Print horse race
+hr_mods_tf <- all_models[grep("^hr_.*_tf$", names(all_models))]
+hr_mods_tf <- hr_mods_tf[!sapply(hr_mods_tf, is.null)]
+if (length(hr_mods_tf) > 0) {
+  cat("\n--- Horse race (TF outcomes) ---\n")
+  print(etable(hr_mods_tf, se.below = TRUE))
+}
+
+# =============================================================================
+# PART F: DESCRIPTIVE STATISTICS
+# =============================================================================
+cat("\n--- PART F: DESCRIPTIVE STATISTICS ---\n")
+
+cat(sprintf("Total muni-quarters: %d\n", nrow(merged_esc)))
+cat(sprintf("With any fire: %d (%.1f%%)\n",
+            sum(merged_esc$total_fire_area_km2 > 0),
+            100*mean(merged_esc$total_fire_area_km2 > 0)))
+cat(sprintf("With escaped fire: %d (%.1f%%)\n",
+            sum(merged_esc$escaped_area_km2 > 0),
+            100*mean(merged_esc$escaped_area_km2 > 0)))
+
+# Summary stats for key variables
+desc_vars <- c("tf_count", "ue_count", "tf_binary", "ue_binary",
+               "escaped_area_km2", "contained_area_km2", "total_fire_area_km2",
+               "vpd_max_q", "max_properties_crossed")
+desc_dt <- merged_esc[, lapply(.SD, function(x) {
+  c(mean = mean(x, na.rm=TRUE), sd = sd(x, na.rm=TRUE),
+    min = min(x, na.rm=TRUE), max = max(x, na.rm=TRUE),
+    p25 = quantile(x, .25, na.rm=TRUE), p75 = quantile(x, .75, na.rm=TRUE),
+    zeros_pct = 100*mean(x == 0, na.rm=TRUE))
+}), .SDcols = desc_vars]
+desc_dt[, stat := c("mean", "sd", "min", "max", "p25", "p75", "zeros_pct")]
+setcolorder(desc_dt, "stat")
+cat("\nDescriptive statistics:\n")
+print(desc_dt, digits = 4)
+
+# Save descriptives
+fwrite(desc_dt, file.path(OUT_DIR, "descriptive_stats.csv"))
+
+# Save all model objects
+saveRDS(all_models, file.path(OUT_DIR, "all_models.rds"))
+cat("\nAll models saved to output/all_models.rds\n")
+
+cat("\n=== 01_analysis.R complete ===\n")

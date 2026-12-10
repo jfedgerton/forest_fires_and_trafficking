@@ -1,0 +1,385 @@
+# =============================================================================
+# 02_robustness.R — Robustness Checks for Escape Mechanism
+# =============================================================================
+# Expects: merged_esc, count_dvs, log1p_dvs, binary_dvs, OUT_DIR, all_models
+# from master.R and 01_analysis.R
+# =============================================================================
+
+cat("\n\n============================================\n")
+cat("02_ROBUSTNESS: ESCAPE MECHANISM CHECKS\n")
+cat("============================================\n\n")
+
+# Load models from 01 if not in environment
+if (!exists("all_models")) {
+  all_models <- readRDS(file.path(OUT_DIR, "all_models.rds"))
+}
+
+robust_models <- list()
+
+# =============================================================================
+# CHECK 2: ALTERNATIVE ESCAPE MEASURES
+# =============================================================================
+cat("--- CHECK 2: ALTERNATIVE ESCAPE MEASURES ---\n")
+cat("  (a) Continuous max_properties_crossed as treatment\n")
+cat("  (b) escaped_intensive (intensive margin)\n\n")
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  # (a) Continuous: max_properties_crossed
+  robust_models[[paste0("alt_maxprop_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ max_properties_crossed | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  robust_models[[paste0("alt_maxprop_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ max_properties_crossed | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  # IV with max_properties_crossed
+  robust_models[[paste0("alt_maxprop_iv_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | max_properties_crossed ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+
+  # (b) Intensive margin: escaped_intensive
+  robust_models[[paste0("alt_intensive_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_intensive | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  robust_models[[paste0("alt_intensive_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_intensive | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+}
+
+cat("  Alternative measures done.\n")
+
+# =============================================================================
+# CHECK 3: PLACEBO WITH CONTAINED FIRE
+# =============================================================================
+cat("\n--- CHECK 3: PLACEBO WITH CONTAINED FIRE ---\n")
+cat("  IV: contained_area_km2 instrumented by vpd_max_q\n\n")
+
+# First stage for contained
+robust_models[["placebo_fs_contained"]] <- tryCatch(
+  feols(contained_area_km2 ~ vpd_max_q | code_muni + yq,
+        data = merged_esc, cluster = ~code_muni + yq),
+  error = function(e) { cat("  FS error:", e$message, "\n"); NULL })
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  # Naive OLS with contained only
+  robust_models[[paste0("placebo_naive_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ contained_area_km2 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  # IV with contained instrumented by VPD
+  robust_models[[paste0("placebo_iv_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | contained_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+
+  robust_models[[paste0("placebo_iv_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | contained_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  IV binary error:", e$message, "\n"); NULL })
+}
+
+cat("  Contained placebo done.\n")
+
+# =============================================================================
+# CHECK 4: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES
+# =============================================================================
+cat("\n--- CHECK 4: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")
+
+# Compute municipality-level uncovered share (across all quarters)
+muni_uncovered <- merged_esc[total_fire_area_km2 > 0,
+                              .(uncov_share = mean(uncovered_area_km2 / total_fire_area_km2, na.rm = TRUE)),
+                              by = code_muni]
+
+# Thresholds: drop munis where >50% and >25% of fire area is uncovered
+for (thresh in c(0.50, 0.25)) {
+  keep_munis <- muni_uncovered[uncov_share <= thresh, code_muni]
+  # Also keep munis with no fire (they have no uncovered problem)
+  no_fire_munis <- merged_esc[!code_muni %in% muni_uncovered$code_muni, unique(code_muni)]
+  keep_munis <- c(keep_munis, no_fire_munis)
+  sub_dt <- merged_esc[code_muni %in% keep_munis]
+  pct_label <- sprintf("%d", as.integer(thresh * 100))
+
+  cat(sprintf("  Threshold %s%%: keeping %d / %d munis (%d rows)\n",
+              pct_label, uniqueN(sub_dt$code_muni),
+              uniqueN(merged_esc$code_muni), nrow(sub_dt)))
+
+  for (i in seq_along(count_dvs)) {
+    dv_c <- count_dvs[i]
+    dv_b <- binary_dvs[i]
+    label <- sub("_count", "", dv_c)
+
+    robust_models[[paste0("excl_uncov", pct_label, "_iv_count_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+            data = sub_dt, cluster = ~code_muni + yq),
+      error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+    robust_models[[paste0("excl_uncov", pct_label, "_iv_binary_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+            data = sub_dt, cluster = ~code_muni + yq),
+      error = function(e) { cat("  error:", e$message, "\n"); NULL })
+  }
+}
+rm(muni_uncovered, sub_dt)
+cat("  Uncovered exclusion done.\n")
+
+# =============================================================================
+# CHECK 5: SPATIAL LAGS (state-level proxy)
+# =============================================================================
+cat("\n--- CHECK 5: SPATIAL LAGS (state-level mean of other munis) ---\n")
+
+# Compute state-quarter average escaped fire EXCLUDING the focal municipality
+merged_esc[, spatial_lag_escaped := {
+  state_sum <- sum(escaped_area_km2)
+  state_n <- .N
+  ifelse(state_n > 1, (state_sum - escaped_area_km2) / (state_n - 1), 0)
+}, by = .(state_code, yq)]
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  # Include spatial lag as additional control
+  robust_models[[paste0("spatial_lag_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + spatial_lag_escaped | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  robust_models[[paste0("spatial_lag_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_area_km2 + spatial_lag_escaped | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  # IV with spatial lag control
+  robust_models[[paste0("spatial_lag_iv_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ spatial_lag_escaped | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+}
+
+cat("  Spatial lags done.\n")
+cat("  NOTE: These use state-level leave-one-out means as a proxy.\n")
+cat("  Full queen-contiguity weights from IBGE shapefiles are a future refinement.\n")
+
+# =============================================================================
+# CHECK 6: SEASONALITY (quarter-specific effects)
+# =============================================================================
+cat("\n--- CHECK 6: SEASONALITY ---\n")
+
+# Create quarter indicators
+merged_esc[, q1 := as.integer(quarter == 1)]
+merged_esc[, q2 := as.integer(quarter == 2)]
+merged_esc[, q3 := as.integer(quarter == 3)]
+merged_esc[, q4 := as.integer(quarter == 4)]
+
+# Interactions: escaped_area_km2 * quarter
+merged_esc[, esc_q1 := escaped_area_km2 * q1]
+merged_esc[, esc_q2 := escaped_area_km2 * q2]
+merged_esc[, esc_q3 := escaped_area_km2 * q3]
+merged_esc[, esc_q4 := escaped_area_km2 * q4]
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  robust_models[[paste0("season_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ esc_q1 + esc_q2 + esc_q3 + esc_q4 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+  robust_models[[paste0("season_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ esc_q1 + esc_q2 + esc_q3 + esc_q4 | code_muni + yq")),
+          data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  error:", e$message, "\n"); NULL })
+}
+
+cat("  Seasonality done.\n")
+
+# Clean up interaction columns
+merged_esc[, c("q1","q2","q3","q4","esc_q1","esc_q2","esc_q3","esc_q4") := NULL]
+
+# =============================================================================
+# CHECK 7: ANDERSON-RUBIN CONFIDENCE SETS
+# =============================================================================
+cat("\n--- CHECK 7: ANDERSON-RUBIN CONFIDENCE SETS ---\n")
+
+ar_results <- list()
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  dv_b <- binary_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  # Reduced-form and first-stage coefficients for AR test
+  # AR statistic: test H0: beta = beta0 by running reduced form
+  # outcome - beta0 * endogenous ~ instrument | FE
+  # Then F-test on instrument = AR statistic
+
+  iv_mod <- all_models[[paste0("iv_count_", label)]]
+  if (!is.null(iv_mod)) {
+    beta_hat <- coef(iv_mod)["fit_escaped_area_km2"]
+
+    # Grid search for AR confidence set
+    grid <- seq(beta_hat - 5*abs(beta_hat), beta_hat + 5*abs(beta_hat), length.out = 200)
+    if (abs(beta_hat) < 1e-8) grid <- seq(-0.01, 0.01, length.out = 200)
+
+    ar_pvals <- numeric(length(grid))
+    for (g in seq_along(grid)) {
+      merged_esc[, ar_y := get(dv_c) - grid[g] * escaped_area_km2]
+      ar_mod <- tryCatch(
+        feols(ar_y ~ vpd_max_q | code_muni + yq,
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) NULL)
+      if (!is.null(ar_mod)) {
+        ar_pvals[g] <- pvalue(ar_mod)["vpd_max_q"]
+      } else {
+        ar_pvals[g] <- NA
+      }
+    }
+    merged_esc[, ar_y := NULL]
+
+    # AR 95% CI: values where p > 0.05
+    in_ci <- grid[ar_pvals > 0.05 & !is.na(ar_pvals)]
+    if (length(in_ci) > 0) {
+      ar_ci <- c(min(in_ci), max(in_ci))
+      cat(sprintf("  %s count AR 95%% CI: [%.6f, %.6f] (point est: %.6f)\n",
+                  toupper(label), ar_ci[1], ar_ci[2], beta_hat))
+      ar_results[[paste0("ar_count_", label)]] <- list(
+        point = beta_hat, ci_low = ar_ci[1], ci_high = ar_ci[2])
+    } else {
+      cat(sprintf("  %s count: AR CI empty or unbounded\n", toupper(label)))
+    }
+  }
+
+  iv_mod_b <- all_models[[paste0("iv_binary_", label)]]
+  if (!is.null(iv_mod_b)) {
+    beta_hat_b <- coef(iv_mod_b)["fit_escaped_area_km2"]
+    grid_b <- seq(beta_hat_b - 5*abs(beta_hat_b), beta_hat_b + 5*abs(beta_hat_b), length.out = 200)
+    if (abs(beta_hat_b) < 1e-8) grid_b <- seq(-0.001, 0.001, length.out = 200)
+
+    ar_pvals_b <- numeric(length(grid_b))
+    for (g in seq_along(grid_b)) {
+      merged_esc[, ar_y := get(dv_b) - grid_b[g] * escaped_area_km2]
+      ar_mod <- tryCatch(
+        feols(ar_y ~ vpd_max_q | code_muni + yq,
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) NULL)
+      if (!is.null(ar_mod)) {
+        ar_pvals_b[g] <- pvalue(ar_mod)["vpd_max_q"]
+      } else {
+        ar_pvals_b[g] <- NA
+      }
+    }
+    merged_esc[, ar_y := NULL]
+
+    in_ci_b <- grid_b[ar_pvals_b > 0.05 & !is.na(ar_pvals_b)]
+    if (length(in_ci_b) > 0) {
+      ar_ci_b <- c(min(in_ci_b), max(in_ci_b))
+      cat(sprintf("  %s binary AR 95%% CI: [%.6f, %.6f] (point est: %.6f)\n",
+                  toupper(label), ar_ci_b[1], ar_ci_b[2], beta_hat_b))
+      ar_results[[paste0("ar_binary_", label)]] <- list(
+        point = beta_hat_b, ci_low = ar_ci_b[1], ci_high = ar_ci_b[2])
+    }
+  }
+}
+
+saveRDS(ar_results, file.path(OUT_DIR, "ar_confidence_sets.rds"))
+cat("  Anderson-Rubin done.\n")
+
+# =============================================================================
+# CHECK 8: LEAVE-ONE-OUT BY STATE
+# =============================================================================
+cat("\n--- CHECK 8: LEAVE-ONE-OUT BY STATE ---\n")
+
+states <- sort(unique(merged_esc$state_code))
+loo_results <- data.table(
+  state_dropped = integer(),
+  dv = character(),
+  spec = character(),
+  coef_escaped = numeric(),
+  se_escaped = numeric(),
+  pval_escaped = numeric(),
+  n_obs = integer()
+)
+
+for (st in states) {
+  sub_dt <- merged_esc[state_code != st]
+
+  for (i in seq_along(count_dvs)) {
+    dv_c <- count_dvs[i]
+    dv_b <- binary_dvs[i]
+    label <- sub("_count", "", dv_c)
+
+    # IV count
+    mod_c <- tryCatch(
+      feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+            data = sub_dt, cluster = ~code_muni + yq),
+      error = function(e) NULL)
+
+    if (!is.null(mod_c)) {
+      loo_results <- rbind(loo_results, data.table(
+        state_dropped = st, dv = label, spec = "iv_count",
+        coef_escaped = coef(mod_c)["fit_escaped_area_km2"],
+        se_escaped = se(mod_c)["fit_escaped_area_km2"],
+        pval_escaped = pvalue(mod_c)["fit_escaped_area_km2"],
+        n_obs = nobs(mod_c)))
+    }
+
+    # IV binary
+    mod_b <- tryCatch(
+      feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+            data = sub_dt, cluster = ~code_muni + yq),
+      error = function(e) NULL)
+
+    if (!is.null(mod_b)) {
+      loo_results <- rbind(loo_results, data.table(
+        state_dropped = st, dv = label, spec = "iv_binary",
+        coef_escaped = coef(mod_b)["fit_escaped_area_km2"],
+        se_escaped = se(mod_b)["fit_escaped_area_km2"],
+        pval_escaped = pvalue(mod_b)["fit_escaped_area_km2"],
+        n_obs = nobs(mod_b)))
+    }
+  }
+}
+
+fwrite(loo_results, file.path(OUT_DIR, "leave_one_out_state.csv"))
+
+# Summary
+cat("\n  LOO summary (IV count, TF):\n")
+loo_tf <- loo_results[dv == "tf" & spec == "iv_count"]
+cat(sprintf("    Full-sample coef: %.6f\n",
+            coef(all_models[["iv_count_tf"]])["fit_escaped_area_km2"]))
+cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf$coef_escaped), max(loo_tf$coef_escaped)))
+cat(sprintf("    All significant at .05: %s\n", all(loo_tf$pval_escaped < 0.05)))
+cat(sprintf("    States where p > .05: %s\n",
+            paste(loo_tf[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
+if (nrow(loo_tf[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
+
+cat("\n  LOO summary (IV binary, TF):\n")
+loo_tf_b <- loo_results[dv == "tf" & spec == "iv_binary"]
+cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf_b$coef_escaped), max(loo_tf_b$coef_escaped)))
+cat(sprintf("    States where p > .05: %s\n",
+            paste(loo_tf_b[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
+if (nrow(loo_tf_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
+
+# Save robust models
+saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))
+
+cat("\n=== 02_robustness.R complete ===\n")

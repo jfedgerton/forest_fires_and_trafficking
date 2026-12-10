@@ -1,0 +1,515 @@
+# =============================================================================
+# 04_tables.R — LaTeX Table Generation
+# =============================================================================
+# Expects: OUT_DIR, all_models, robust_models, ar_results, cf_boot_results
+# from 01_analysis.R and 02_robustness.R
+# =============================================================================
+
+cat("\n\n============================================\n")
+cat("04_TABLES: LaTeX OUTPUT\n")
+cat("============================================\n\n")
+
+library(fixest)
+
+# Load saved objects if not in environment
+if (!exists("all_models"))    all_models    <- readRDS(file.path(OUT_DIR, "all_models.rds"))
+if (!exists("robust_models")) {
+  rp <- file.path(OUT_DIR, "robust_models.rds")
+  if (file.exists(rp)) robust_models <- readRDS(rp) else robust_models <- list()
+}
+
+# Create tables subdirectory
+tab_dir <- file.path(OUT_DIR, "tables")
+dir.create(tab_dir, showWarnings = FALSE, recursive = TRUE)
+
+# Helper to write etable output to .tex file
+write_tex <- function(et, filename) {
+  filepath <- file.path(tab_dir, filename)
+  writeLines(et, filepath)
+  cat(sprintf("  Wrote: %s\n", filename))
+}
+
+# =============================================================================
+# TABLE 1: DESCRIPTIVE STATISTICS
+# =============================================================================
+cat("--- TABLE 1: DESCRIPTIVE STATISTICS ---\n")
+
+# Descriptive stats are saved as CSV by 01_analysis.R
+desc_file <- file.path(OUT_DIR, "descriptive_stats.csv")
+if (file.exists(desc_file)) {
+  desc_raw <- fread(desc_file)
+  # Transpose: rows = stats (mean, sd, min, max), cols = variables
+  desc_vars <- setdiff(names(desc_raw), "stat")
+  desc <- data.table(
+    variable = desc_vars,
+    mean = as.numeric(desc_raw[stat == "mean", ..desc_vars]),
+    sd   = as.numeric(desc_raw[stat == "sd",   ..desc_vars]),
+    min  = as.numeric(desc_raw[stat == "min",  ..desc_vars]),
+    max  = as.numeric(desc_raw[stat == "max",  ..desc_vars]),
+    N    = nrow(merged_esc)
+  )
+}
+if (exists("desc") && !is.null(desc)) {
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\caption{Descriptive Statistics}",
+    "\\label{tab:descriptives}",
+    paste0("\\begin{tabular}{l", paste(rep("c", 5), collapse = ""), "}"),
+    "\\toprule",
+    "Variable & Mean & SD & Min & Max & N \\\\",
+    "\\midrule"
+  )
+  for (r in seq_len(nrow(desc))) {
+    tex_lines <- c(tex_lines, sprintf(
+      "%s & %.3f & %.3f & %.3f & %.3f & %s \\\\",
+      gsub("_", "\\\\_", desc$variable[r]),
+      desc$mean[r], desc$sd[r], desc$min[r], desc$max[r],
+      format(desc$N[r], big.mark = ",")))
+  }
+  tex_lines <- c(tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_descriptives.tex")
+} else {
+  cat("  Descriptives not found in all_models; skipping.\n")
+}
+
+# =============================================================================
+# TABLE 2: NAIVE OLS/PPML (with & without singleton removal)
+# =============================================================================
+cat("\n--- TABLE 2: NAIVE OLS & PPML ---\n")
+
+# Panel A: OLS Count
+naive_ols_names <- c("naive_ols_count_tf", "naive_ols_count_nosing_tf",
+                     "naive_ols_log1p_tf",
+                     "naive_ols_count_ue", "naive_ols_count_nosing_ue",
+                     "naive_ols_log1p_ue")
+naive_ols_mods <- all_models[naive_ols_names]
+naive_ols_mods <- naive_ols_mods[!sapply(naive_ols_mods, is.null)]
+
+if (length(naive_ols_mods) > 0) {
+  et <- etable(naive_ols_mods, tex = TRUE,
+               title = "Naive OLS: Escaped Fire Area and Rescue Operations",
+               label = "tab:naive_ols",
+               headers = list("TF" = 3, "UE" = 3),
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + r2.within,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_naive_ols.tex")
+}
+
+# Panel B: PPML
+naive_ppml_names <- c("naive_ppml_tf", "naive_ppml_nosing_tf",
+                      "naive_ppml_ue", "naive_ppml_nosing_ue")
+naive_ppml_mods <- all_models[naive_ppml_names]
+naive_ppml_mods <- naive_ppml_mods[!sapply(naive_ppml_mods, is.null)]
+
+if (length(naive_ppml_mods) > 0) {
+  et <- etable(naive_ppml_mods, tex = TRUE,
+               title = "Naive PPML: Escaped Fire Area and Rescue Operations",
+               label = "tab:naive_ppml",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + sq.cor,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_naive_ppml.tex")
+}
+
+# Panel C: OLS Binary
+naive_binary_names <- c("naive_ols_binary_tf", "naive_ols_binary_nosing_tf",
+                        "naive_ols_binary_ue", "naive_ols_binary_nosing_ue")
+naive_bin_mods <- all_models[naive_binary_names]
+naive_bin_mods <- naive_bin_mods[!sapply(naive_bin_mods, is.null)]
+
+if (length(naive_bin_mods) > 0) {
+  et <- etable(naive_bin_mods, tex = TRUE,
+               title = "Naive OLS (Binary): Escaped Fire and Rescue Operations",
+               label = "tab:naive_binary",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + r2.within,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_naive_binary.tex")
+}
+
+# =============================================================================
+# TABLE 3: FIRST STAGE
+# =============================================================================
+cat("\n--- TABLE 3: FIRST STAGE ---\n")
+
+fs_names <- c("fs_escaped", "fs_escaped_nosing", "fs_contained", "fs_contained_nosing", "fs_total", "fs_total_nosing")
+fs_mods <- all_models[fs_names]
+fs_mods <- fs_mods[!sapply(fs_mods, is.null)]
+
+if (length(fs_mods) > 0) {
+  et <- etable(fs_mods, tex = TRUE,
+               title = "First Stage: VPD and Fire Area",
+               label = "tab:first_stage",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + r2.within + ivwald1,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_first_stage.tex")
+}
+
+# =============================================================================
+# TABLE 4: 2SLS IV RESULTS
+# =============================================================================
+cat("\n--- TABLE 4: 2SLS IV ---\n")
+
+iv_names <- c("iv_count_tf", "iv_count_nosing_tf",
+              "iv_binary_tf", "iv_binary_nosing_tf",
+              "iv_count_ue", "iv_count_nosing_ue",
+              "iv_binary_ue", "iv_binary_nosing_ue")
+iv_mods <- all_models[iv_names]
+iv_mods <- iv_mods[!sapply(iv_mods, is.null)]
+
+if (length(iv_mods) > 0) {
+  et <- etable(iv_mods, tex = TRUE,
+               title = "2SLS IV: Effect of Escaped Fire on Rescue Operations",
+               label = "tab:iv",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + ivwald1,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_iv.tex")
+}
+
+# =============================================================================
+# TABLE 5: CF IV-POISSON (manual from bootstrap)
+# =============================================================================
+cat("\n--- TABLE 5: CF IV-POISSON ---\n")
+
+cf_file <- file.path(OUT_DIR, "cf_bootstrap_results.rds")
+if (file.exists(cf_file)) {
+  cf_boot <- readRDS(cf_file)
+
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\begin{threeparttable}",
+    "\\caption{Control Function IV-Poisson: Effect of Escaped Fire on Rescue Operations}",
+    "\\label{tab:cf_poisson}",
+    "\\begin{tabular}{lcccc}",
+    "\\toprule",
+    " & \\multicolumn{2}{c}{Trafficking} & \\multicolumn{2}{c}{Slave Labor} \\\\",
+    "\\cmidrule(lr){2-3} \\cmidrule(lr){4-5}",
+    " & Estimate & 95\\% CI & Estimate & 95\\% CI \\\\",
+    "\\midrule"
+  )
+
+  for (nm in names(cf_boot)) {
+    bmat <- cf_boot[[nm]]  # bootstrap matrix: N_BOOT x 2 (escaped_area_km2, resid_fs)
+    label_clean <- gsub("_", " ", nm)
+    label_clean <- tools::toTitleCase(label_clean)
+    # Compute point estimate and percentile CI from bootstrap matrix
+    point_est <- median(bmat[, "escaped_area_km2"], na.rm = TRUE)
+    ci_low    <- quantile(bmat[, "escaped_area_km2"], 0.025, na.rm = TRUE)
+    ci_high   <- quantile(bmat[, "escaped_area_km2"], 0.975, na.rm = TRUE)
+    # Use full-sample CF model point estimate if available
+    cf_mod <- all_models[[paste0("cf_poisson_", nm)]]
+    if (!is.null(cf_mod)) point_est <- coef(cf_mod)["escaped_area_km2"]
+    ci_str <- sprintf("[%.4f, %.4f]", ci_low, ci_high)
+    # Determine if TF or UE
+    if (grepl("tf", nm)) {
+      tex_lines <- c(tex_lines, sprintf(
+        "%s & %.4f & %s & & \\\\", label_clean, point_est, ci_str))
+    } else {
+      tex_lines <- c(tex_lines, sprintf(
+        "%s & & & %.4f & %s \\\\", label_clean, point_est, ci_str))
+    }
+  }
+
+  tex_lines <- c(tex_lines,
+    "\\midrule",
+    sprintf("Bootstrap replications & \\multicolumn{4}{c}{%d} \\\\", N_BOOT),
+    "Clustering & \\multicolumn{4}{c}{Municipality} \\\\",
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\begin{tablenotes}[flushleft]",
+    "\\small",
+    "\\item \\textit{Notes:} Control function approach (Wooldridge, 2015).",
+    "OLS first stage, Poisson second stage with first-stage residuals.",
+    "Percentile bootstrap CIs from municipality-cluster resampling.",
+    "Municipality and year-quarter fixed effects included.",
+    "\\end{tablenotes}",
+    "\\end{threeparttable}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_cf_poisson.tex")
+} else {
+  cat("  cf_bootstrap_results.rds not found; skipping.\n")
+}
+
+# =============================================================================
+# TABLE 6: HORSE RACE
+# =============================================================================
+cat("\n--- TABLE 6: HORSE RACE ---\n")
+
+hr_names <- c("hr_count_tf", "hr_count_nosing_tf",
+              "hr_ppml_tf", "hr_ppml_nosing_tf",
+              "hr_binary_tf",
+              "hr_count_ue", "hr_count_nosing_ue",
+              "hr_ppml_ue", "hr_ppml_nosing_ue",
+              "hr_binary_ue")
+hr_mods <- all_models[hr_names]
+hr_mods <- hr_mods[!sapply(hr_mods, is.null)]
+
+if (length(hr_mods) > 0) {
+  et <- etable(hr_mods, tex = TRUE,
+               title = "Horse Race: Escaped vs.\\ Contained Fire Area",
+               label = "tab:horse_race",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_horse_race.tex")
+}
+
+# =============================================================================
+# TABLE 7: ROBUSTNESS — ALTERNATIVE MEASURES
+# =============================================================================
+cat("\n--- TABLE 7: ALTERNATIVE ESCAPE MEASURES ---\n")
+
+alt_names <- grep("^alt_", names(robust_models), value = TRUE)
+alt_mods <- robust_models[alt_names]
+alt_mods <- alt_mods[!sapply(alt_mods, is.null)]
+
+if (length(alt_mods) > 0) {
+  et <- etable(alt_mods, tex = TRUE,
+               title = "Robustness: Alternative Escape Measures",
+               label = "tab:alt_measures",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_alt_measures.tex")
+}
+
+# =============================================================================
+# TABLE 8: ROBUSTNESS — CONTAINED PLACEBO
+# =============================================================================
+cat("\n--- TABLE 8: CONTAINED FIRE PLACEBO ---\n")
+
+placebo_names <- grep("^placebo_", names(robust_models), value = TRUE)
+placebo_mods <- robust_models[placebo_names]
+placebo_mods <- placebo_mods[!sapply(placebo_mods, is.null)]
+
+if (length(placebo_mods) > 0) {
+  et <- etable(placebo_mods, tex = TRUE,
+               title = "Placebo: Contained Fire Area (IV with VPD)",
+               label = "tab:placebo_contained",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + ivwald1,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_placebo_contained.tex")
+}
+
+# =============================================================================
+# TABLE 9: ROBUSTNESS — EXCLUDE UNCOVERED
+# =============================================================================
+cat("\n--- TABLE 9: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")
+
+excl_names <- grep("^excl_uncov", names(robust_models), value = TRUE)
+excl_mods <- robust_models[excl_names]
+excl_mods <- excl_mods[!sapply(excl_mods, is.null)]
+
+if (length(excl_mods) > 0) {
+  et <- etable(excl_mods, tex = TRUE,
+               title = "Robustness: Excluding High-Uncovered Municipalities",
+               label = "tab:excl_uncovered",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + ivwald1,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_excl_uncovered.tex")
+}
+
+# =============================================================================
+# TABLE 10: ROBUSTNESS — SPATIAL LAGS
+# =============================================================================
+cat("\n--- TABLE 10: SPATIAL LAGS ---\n")
+
+spatial_names <- grep("^spatial_lag_", names(robust_models), value = TRUE)
+spatial_mods <- robust_models[spatial_names]
+spatial_mods <- spatial_mods[!sapply(spatial_mods, is.null)]
+
+if (length(spatial_mods) > 0) {
+  et <- etable(spatial_mods, tex = TRUE,
+               title = "Robustness: Controlling for Spatial Spillovers (State-Level)",
+               label = "tab:spatial_lags",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_spatial_lags.tex")
+}
+
+# =============================================================================
+# TABLE 11: ROBUSTNESS — SEASONALITY
+# =============================================================================
+cat("\n--- TABLE 11: SEASONALITY ---\n")
+
+season_names <- grep("^season_", names(robust_models), value = TRUE)
+season_mods <- robust_models[season_names]
+season_mods <- season_mods[!sapply(season_mods, is.null)]
+
+if (length(season_mods) > 0) {
+  et <- etable(season_mods, tex = TRUE,
+               title = "Robustness: Quarter-Specific Effects of Escaped Fire",
+               label = "tab:seasonality",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"))
+  write_tex(et, "tab_seasonality.tex")
+}
+
+# =============================================================================
+# TABLE 12: ANDERSON-RUBIN CONFIDENCE SETS
+# =============================================================================
+cat("\n--- TABLE 12: ANDERSON-RUBIN CONFIDENCE SETS ---\n")
+
+ar_file <- file.path(OUT_DIR, "ar_confidence_sets.rds")
+if (file.exists(ar_file)) {
+  ar_results <- readRDS(ar_file)
+
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\begin{threeparttable}",
+    "\\caption{Anderson--Rubin Confidence Sets}",
+    "\\label{tab:ar_ci}",
+    "\\begin{tabular}{lccc}",
+    "\\toprule",
+    "Specification & 2SLS Point Est. & AR 95\\% CI Low & AR 95\\% CI High \\\\",
+    "\\midrule"
+  )
+
+  for (nm in names(ar_results)) {
+    ar <- ar_results[[nm]]
+    label_clean <- gsub("_", " ", nm)
+    label_clean <- tools::toTitleCase(label_clean)
+    tex_lines <- c(tex_lines, sprintf(
+      "%s & %.6f & %.6f & %.6f \\\\",
+      label_clean, ar$point, ar$ci_low, ar$ci_high))
+  }
+
+  tex_lines <- c(tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\begin{tablenotes}[flushleft]",
+    "\\small",
+    "\\item \\textit{Notes:} Anderson--Rubin confidence sets invert the AR test",
+    "over a grid of 200 values centered on the 2SLS point estimate.",
+    "Robust to weak instruments. Municipality and year-quarter fixed effects included.",
+    "\\end{tablenotes}",
+    "\\end{threeparttable}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_ar_ci.tex")
+} else {
+  cat("  AR results file not found; skipping.\n")
+}
+
+# =============================================================================
+# TABLE 13: LEAVE-ONE-OUT SUMMARY
+# =============================================================================
+cat("\n--- TABLE 13: LEAVE-ONE-OUT BY STATE ---\n")
+
+loo_file <- file.path(OUT_DIR, "leave_one_out_state.csv")
+if (file.exists(loo_file)) {
+  loo <- fread(loo_file)
+
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\begin{threeparttable}",
+    "\\caption{Leave-One-Out IV Results by State}",
+    "\\label{tab:loo_state}",
+    "\\begin{tabular}{lcccc}",
+    "\\toprule",
+    " & \\multicolumn{2}{c}{IV Count} & \\multicolumn{2}{c}{IV Binary} \\\\",
+    "\\cmidrule(lr){2-3} \\cmidrule(lr){4-5}",
+    "State Dropped & Coef. & $p$-value & Coef. & $p$-value \\\\",
+    "\\midrule"
+  )
+
+  states <- sort(unique(loo$state_dropped))
+  for (st in states) {
+    row_c <- loo[state_dropped == st & dv == "tf" & spec == "iv_count"]
+    row_b <- loo[state_dropped == st & dv == "tf" & spec == "iv_binary"]
+    if (nrow(row_c) > 0 & nrow(row_b) > 0) {
+      tex_lines <- c(tex_lines, sprintf(
+        "%d & %.4f & %.3f & %.4f & %.3f \\\\",
+        st, row_c$coef_escaped, row_c$pval_escaped,
+        row_b$coef_escaped, row_b$pval_escaped))
+    }
+  }
+
+  tex_lines <- c(tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\begin{tablenotes}[flushleft]",
+    "\\small",
+    "\\item \\textit{Notes:} Each row drops one state (first 2 digits of municipality code).",
+    "Dependent variable: trafficking count / binary.",
+    "Two-way clustering on municipality and year-quarter.",
+    "Municipality and year-quarter fixed effects included.",
+    "\\end{tablenotes}",
+    "\\end{threeparttable}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_loo_state.tex")
+} else {
+  cat("  LOO file not found; skipping.\n")
+}
+
+# =============================================================================
+# TABLE 14: STRESS TEST TIPPING POINTS
+# =============================================================================
+cat("\n--- TABLE 14: STRESS TEST TIPPING POINTS ---\n")
+
+tp_file <- file.path(OUT_DIR, "stress_tipping_summary.csv")
+if (file.exists(tp_file)) {
+  tp <- fread(tp_file)
+
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\begin{threeparttable}",
+    "\\caption{Measurement Perturbation Tipping Points (stressTestR)}",
+    "\\label{tab:stress_tipping}",
+    "\\begin{tabular}{llc}",
+    "\\toprule",
+    "Model & Perturbation & Tipping SD \\\\",
+    "\\midrule"
+  )
+
+  for (r in seq_len(nrow(tp))) {
+    model_clean <- gsub("_", " ", tp$model[r])
+    tipping_str <- if (is.infinite(tp$tipping_sd[r])) "$>$ 2.0" else sprintf("%.3f", tp$tipping_sd[r])
+    tex_lines <- c(tex_lines, sprintf(
+      "%s & %s & %s \\\\",
+      model_clean, tp$perturbation[r], tipping_str))
+  }
+
+  tex_lines <- c(tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\begin{tablenotes}[flushleft]",
+    "\\small",
+    "\\item \\textit{Notes:} Tipping SD is the measurement error standard deviation",
+    "at which $\\geq$50\\% of replications lose statistical significance.",
+    sprintf("Based on %d replications per grid point.", STRESS_REP),
+    "\\end{tablenotes}",
+    "\\end{threeparttable}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_stress_tipping.tex")
+} else {
+  cat("  Tipping-point summary not found; skipping.\n")
+}
+
+cat("\n=== 04_tables.R complete ===\n")
+cat(sprintf("Tables written to: %s\n", tab_dir))

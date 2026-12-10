@@ -1,0 +1,125 @@
+#!/usr/bin/env Rscript
+# =============================================================================
+# Escape Mechanism Analysis — Master Script
+# Forest Fires and Forced Labour in Brazil
+# =============================================================================
+# This master file runs the full escape-mechanism replication pipeline.
+# Usage:  Rscript master.R          (runs all)
+#         Rscript master.R analysis (runs 01 only)
+#         Rscript master.R robust   (runs 02 only)
+#         Rscript master.R stress   (runs 03 only)
+#         Rscript master.R tables   (runs 04 only)
+# =============================================================================
+
+cat("=== Escape Mechanism Replication Pipeline ===\n")
+cat(sprintf("Start time: %s\n", Sys.time()))
+cat(sprintf("Working directory: %s\n", getwd()))
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+BASE_DIR   <- "/storage/work/jfe4/forest_fires_and_trafficking"
+PANEL_PATH <- file.path(BASE_DIR, "analysis_panel.csv.gz")
+ESCAPE_PATH <- file.path(BASE_DIR, "code/escape_classification/output/escape/escape_quarterly.csv")
+OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
+
+set.seed(123)
+N_BOOT     <- 500        # bootstrap iterations for CF-Poisson
+STRESS_REP <- 100        # stressTestR replications per grid point
+
+# Create output directory
+dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
+
+# ---------------------------------------------------------------------------
+# Libraries
+# ---------------------------------------------------------------------------
+suppressPackageStartupMessages({
+  library(data.table)
+  library(fixest)
+})
+setFixest_nthreads(1)  # single-threaded for exact reproducibility
+cat(sprintf("fixest threads: %d\n", getFixest_nthreads()))
+
+# ---------------------------------------------------------------------------
+# Data loading and merge (shared across all scripts)
+# ---------------------------------------------------------------------------
+cat("\n=== Loading data ===\n")
+
+stopifnot(file.exists(PANEL_PATH))
+panel <- fread(cmd = paste("zcat", PANEL_PATH))
+cat(sprintf("Panel: %d rows, %d cols\n", nrow(panel), ncol(panel)))
+
+stopifnot(file.exists(ESCAPE_PATH))
+escape <- fread(ESCAPE_PATH)
+cat(sprintf("Escape: %d rows, %d cols\n", nrow(escape), ncol(escape)))
+
+# Type coercion for merge keys
+panel[, code_muni := as.integer(code_muni_7)]
+escape[, code_muni := as.integer(code_muni)]
+panel[, year := as.integer(year)]
+escape[, year := as.integer(year)]
+panel[, quarter := as.integer(quarter)]
+escape[, quarter := as.integer(quarter)]
+
+# Merge
+merged <- merge(panel, escape,
+                by = c("code_muni", "year", "quarter"),
+                all.x = TRUE)
+merged_esc <- merged[year >= 2012]
+cat(sprintf("Merged (2012+): %d rows\n", nrow(merged_esc)))
+
+# Fill NAs in escape variables with 0 (no fire = zero)
+escape_vars <- c("n_total_scars", "n_escaped_scars", "n_contained_scars",
+                 "n_uncovered_scars", "total_fire_area_km2", "escaped_area_km2",
+                 "contained_area_km2", "uncovered_area_km2", "max_scar_km2",
+                 "max_properties_crossed", "pct_escaped",
+                 "escaped_binary", "escaped_intensive", "contained_binary")
+for (v in escape_vars) {
+  if (v %in% names(merged_esc)) {
+    merged_esc[is.na(get(v)), (v) := 0]
+  }
+}
+
+# Drop NAs in outcomes
+merged_esc <- merged_esc[!is.na(tf_binary) & !is.na(ue_binary)]
+cat(sprintf("After NA drop: %d rows\n", nrow(merged_esc)))
+
+# FE variable
+merged_esc[, yq := paste0(year, "Q", quarter)]
+
+# State code (first 2 digits of municipality code)
+merged_esc[, state_code := as.integer(substr(as.character(code_muni), 1, 2))]
+
+# Outcome lists
+count_dvs  <- c("tf_count", "ue_count")
+log1p_dvs  <- c("tf_log1p", "ue_log1p")
+binary_dvs <- c("tf_binary", "ue_binary")
+
+cat(sprintf("Data ready: %d muni-quarters, %d unique munis, %d unique states\n",
+            nrow(merged_esc),
+            uniqueN(merged_esc$code_muni),
+            uniqueN(merged_esc$state_code)))
+
+# ---------------------------------------------------------------------------
+# Parse command-line args to allow selective running
+# ---------------------------------------------------------------------------
+args <- commandArgs(trailingOnly = TRUE)
+run_all <- length(args) == 0
+
+ofile <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
+script_dir <- dirname(if (!is.null(ofile)) ofile else ".")
+if (script_dir == ".") script_dir <- file.path(BASE_DIR, "replication/escape")
+
+run_script <- function(script_name) {
+  path <- file.path(script_dir, script_name)
+  cat(sprintf("\n\n>>> Sourcing %s <<<\n", script_name))
+  stopifnot(file.exists(path))
+  source(path, local = FALSE)
+}
+
+if (run_all || "analysis" %in% args) run_script("01_analysis.R")
+if (run_all || "robust"   %in% args) run_script("02_robustness.R")
+if (run_all || "stress"   %in% args) run_script("03_stress_test.R")
+if (run_all || "tables"   %in% args) run_script("04_tables.R")
+
+cat(sprintf("\n=== Pipeline complete: %s ===\n", Sys.time()))
