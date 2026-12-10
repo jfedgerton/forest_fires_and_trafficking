@@ -25,7 +25,7 @@ for (i in seq_along(count_dvs)) {
 
   cat(sprintf("\n  Outcome family: %s\n", toupper(label)))
 
-  # With singleton removal (default)
+  # With singleton removal (fixef.rm = "perfect_fit", set explicitly in master.R)
   all_models[[paste0("naive_ols_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
           data = merged_esc, cluster = ~code_muni + yq),

@@ -42,6 +42,13 @@ suppressPackageStartupMessages({
 })
 setFixest_nthreads(1)  # single-threaded for exact reproducibility
 cat(sprintf("fixest threads: %d\n", getFixest_nthreads()))
+# fixef.rm set explicitly: the default has changed across fixest releases.
+# "perfect_fit" removes singletons (feols) and all-zero FE groups (fepois);
+# the *_nosing models in 01 override it with fixef.rm = "none".
+setFixest_estimation(fixef.rm = "perfect_fit")
+cat(sprintf("fixest fixef.rm (set explicitly): %s\n", getFixest_estimation()$fixef.rm))
+cat("\n--- sessionInfo() ---\n")
+print(sessionInfo())
 
 # ---------------------------------------------------------------------------
 # Data loading and merge (shared across all scripts)
