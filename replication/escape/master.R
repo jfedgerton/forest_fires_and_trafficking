@@ -218,14 +218,20 @@ cat(sprintf("Data ready: %d muni-quarters, %d unique munis, %d unique states\n",
 args <- commandArgs(trailingOnly = TRUE)
 run_all <- length(args) == 0
 
-# Directory of this master.R: from --file= under Rscript, from source() otherwise.
+# Directory of this master.R. source() first: the innermost source() frame on
+# the call stack is the one evaluating master.R (a wrapper run with Rscript
+# would otherwise win through --file=). Then --file= (Rscript master.R).
 # Never fall back to a hard-coded path (it could source a stale copy).
+ofile <- NULL
+for (fr in rev(seq_len(sys.nframe()))) {
+  of <- tryCatch(sys.frame(fr)$ofile, error = function(e) NULL)
+  if (is.character(of) && length(of) == 1) { ofile <- of; break }
+}
 file_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
-ofile <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
-if (length(file_arg) == 1) {
-  script_dir <- dirname(normalizePath(sub("^--file=", "", file_arg)))
-} else if (!is.null(ofile)) {
+if (!is.null(ofile)) {
   script_dir <- dirname(normalizePath(ofile))
+} else if (length(file_arg) == 1) {
+  script_dir <- dirname(normalizePath(sub("^--file=", "", file_arg)))
 } else {
   stop("Cannot determine master.R location: run with Rscript master.R or source('master.R').")
 }

@@ -29,4 +29,32 @@ check(any(grepl(paste0("Script dir: ", ESC_DIR), res, fixed = TRUE)),
 src <- readLines(MASTER)
 check(!any(grepl("zcat", src)), "master.R does not call zcat")
 
+
+# 4. master.R sourced from a wrapper script in ANOTHER directory, the wrapper run
+#    with Rscript (round 2): script_dir must be master.R's directory, not the
+#    wrapper's (--file= points at the wrapper).
+wrap_dir <- new_base("c013wrap")
+wrapper <- file.path(wrap_dir, "wrapper.R")
+writeLines(c(sprintf('source("%s")', MASTER)), wrapper)
+res <- suppressWarnings(system2("Rscript", c(wrapper, "none"),
+                                env = paste0("ESCAPE_BASE_DIR=", base),
+                                stdout = TRUE, stderr = TRUE))
+st <- attr(res, "status"); if (is.null(st)) st <- 0L
+sd_line <- grep("^Script dir: ", res, value = TRUE)
+check(st == 0 && length(sd_line) == 1 && identical(sub("^Script dir: ", "", sd_line), ESC_DIR),
+      sprintf("(4) wrapper in another dir run by Rscript -> script dir is master.R's (got '%s')",
+              paste(sd_line, collapse = " | ")))
+
+# 5. Nested: wrapper2 (Rscript) sources wrapper (other dir) which sources master.R
+wrap2_dir <- new_base("c013wrap2")
+wrapper2 <- file.path(wrap2_dir, "wrapper2.R")
+writeLines(c(sprintf('source("%s")', wrapper)), wrapper2)
+res <- suppressWarnings(system2("Rscript", c(wrapper2, "none"),
+                                env = paste0("ESCAPE_BASE_DIR=", base),
+                                stdout = TRUE, stderr = TRUE))
+st <- attr(res, "status"); if (is.null(st)) st <- 0L
+sd_line <- grep("^Script dir: ", res, value = TRUE)
+check(st == 0 && length(sd_line) == 1 && identical(sub("^Script dir: ", "", sd_line), ESC_DIR),
+      sprintf("(5) nested wrappers -> script dir is master.R's (got '%s')", paste(sd_line, collapse = " | ")))
+
 finish("test_C013")
