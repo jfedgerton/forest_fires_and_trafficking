@@ -376,7 +376,7 @@ cat("  Uncovered exclusion done.\n")
 # car_coverage_by_muni.csv (diagnostics/02_car_coverage.py on Roar). Keeps
 # municipalities with car_cov_share >= threshold; NA coverage (no CAR on disk
 # for the state) or a municipality missing from the file is not covered and is
-# excluded. Same IV models as CHECK 4.
+# excluded. Reduced form and total-fire IV on each restricted sample (round 2).
 cat("\n--- CHECK 4B: CAR-COVERED MUNICIPALITIES (coverage threshold grid) ---\n")
 cov_file <- file.path(DIAG_DIR, "car_coverage_by_muni.csv")
 if (!file.exists(cov_file)) {
@@ -414,15 +414,18 @@ if (!file.exists(cov_file)) {
       dv_b <- binary_dvs[i]
       label <- sub("_count", "", dv_c)
 
-      robust_models[[paste0("car_cov", pct_label, "_iv_count_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-              data = sub_dt, cluster = ~code_muni + yq),
-        error = function(e) { cat("  error:", e$message, "\n"); NULL })
+      for (form in c("count", "binary")) {
+        dv <- if (form == "count") dv_c else dv_b
+        robust_models[[paste0("car_cov", pct_label, "_rf_", form, "_", label)]] <- tryCatch(
+          feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+                data = sub_dt, cluster = ~code_muni + yq),
+          error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
 
-      robust_models[[paste0("car_cov", pct_label, "_iv_binary_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-              data = sub_dt, cluster = ~code_muni + yq),
-        error = function(e) { cat("  error:", e$message, "\n"); NULL })
+        robust_models[[paste0("car_cov", pct_label, "_ivtot_", form, "_", label)]] <- tryCatch(
+          feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
+                data = sub_dt, cluster = ~code_muni + yq),
+          error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+      }
     }
   }
   rm(car_cov, sub_dt)
