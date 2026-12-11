@@ -9,12 +9,21 @@ cat("\n\n============================================\n")
 cat("03_STRESS_TEST: MEASUREMENT PERTURBATION\n")
 cat("============================================\n\n")
 
-# Install stressTestR if needed
+# stressTestR must be pre-installed at the pinned commit (no run-time install, C-009):
+#   remotes::install_github("jfedgerton/stressTestR@7bb34201ea1943232522b845cf2edcd41417a7f7")
+STRESSTESTR_SHA <- "7bb34201ea1943232522b845cf2edcd41417a7f7"
 if (!requireNamespace("stressTestR", quietly = TRUE)) {
-  if (!requireNamespace("remotes", quietly = TRUE)) {
-    install.packages("remotes", repos = "https://cloud.r-project.org")
-  }
-  remotes::install_github("jfedgerton/stressTestR")
+  stop(sprintf("stressTestR is not installed. Install it before running: remotes::install_github(\"jfedgerton/stressTestR@%s\") (commit 7bb3420)",
+               STRESSTESTR_SHA))
+}
+st_version <- packageVersion("stressTestR")
+st_sha <- packageDescription("stressTestR")$RemoteSha
+if (is.null(st_sha) || is.na(st_sha)) st_sha <- ""
+cat(sprintf("stressTestR version %s, RemoteSha '%s'\n", st_version, st_sha))
+# 0.1.0 is the version at 7bb3420; for 0.1.0 require that exact commit
+if (st_version < "0.1.0" || (st_version == "0.1.0" && st_sha != STRESSTESTR_SHA)) {
+  stop(sprintf("stressTestR %s (RemoteSha '%s') is not the pinned commit 7bb3420 or later. Reinstall: remotes::install_github(\"jfedgerton/stressTestR@%s\")",
+               st_version, st_sha, STRESSTESTR_SHA))
 }
 library(stressTestR)
 
