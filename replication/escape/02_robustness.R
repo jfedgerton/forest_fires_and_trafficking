@@ -147,7 +147,9 @@ cat("\n--- CHECK 5: SPATIAL LAGS (state-level mean of other munis) ---\n")
 merged_esc[, spatial_lag_escaped := {
   state_sum <- sum(escaped_area_km2)
   state_n <- .N
-  ifelse(state_n > 1, (state_sum - escaped_area_km2) / (state_n - 1), 0)
+  # if/else (not ifelse): the test is scalar, so ifelse would return only the
+  # first municipality's value, recycled across the group (G-001)
+  if (state_n > 1) (state_sum - escaped_area_km2) / (state_n - 1) else 0
 }, by = .(state_code, yq)]
 
 for (i in seq_along(count_dvs)) {
