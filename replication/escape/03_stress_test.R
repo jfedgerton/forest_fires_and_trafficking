@@ -243,8 +243,11 @@ for (nm in names(stress_results)) {
 
   if (!is.null(tp)) {
     tp_results[[nm]] <- tp
+    # stressTestR returns one row with tipping_value = NA when no grid value
+    # meets the criterion (G-007)
     cat(sprintf("  %-40s tipping SD = %s\n", nm,
-                if (nrow(tp) > 0) sprintf("%.3f", tp$tipping_value[1]) else "none found"))
+                if (nrow(tp) > 0 && !is.na(tp$tipping_value[1])) sprintf("%.3f", tp$tipping_value[1])
+                else sprintf("not found in [0, %s]", max(error_grid))))
   }
 }
 
@@ -263,15 +266,18 @@ saveRDS(tp_results, file.path(OUT_DIR, "stress_tipping_points.rds"))
 tp_summary <- data.table(
   model = character(),
   perturbation = character(),
-  tipping_sd = numeric()
+  tipping_sd = numeric(),
+  grid_max = numeric()
 )
 
 for (nm in names(tp_results)) {
   tp <- tp_results[[nm]]
   perturbation <- ifelse(grepl("^treat_", nm), "treatment", "outcome")
-  tipping_val <- if (nrow(tp) > 0) tp$tipping_value[1] else Inf
+  # Inf = no tipping point within the tested grid [0, grid_max]
+  tipping_val <- if (nrow(tp) > 0 && !is.na(tp$tipping_value[1])) tp$tipping_value[1] else Inf
   tp_summary <- rbind(tp_summary, data.table(
-    model = nm, perturbation = perturbation, tipping_sd = tipping_val))
+    model = nm, perturbation = perturbation, tipping_sd = tipping_val,
+    grid_max = max(error_grid)))
 }
 
 fwrite(tp_summary, file.path(OUT_DIR, "stress_tipping_summary.csv"))

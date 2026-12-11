@@ -510,7 +510,10 @@ if (file.exists(tp_file)) {
 
   for (r in seq_len(nrow(tp))) {
     model_clean <- gsub("_", " ", tp$model[r])
-    tipping_str <- if (is.infinite(tp$tipping_sd[r])) "$>$ 2.0" else sprintf("%.3f", tp$tipping_sd[r])
+    if (is.na(tp$tipping_sd[r]) || !("grid_max" %in% names(tp))) {
+      stop("stress_tipping_summary.csv has NA tipping_sd or no grid_max; rerun 03_stress_test.R")
+    }
+    tipping_str <- if (is.infinite(tp$tipping_sd[r])) sprintf("not found in [0, %s]", tp$grid_max[r]) else sprintf("%.3f", tp$tipping_sd[r])
     tex_lines <- c(tex_lines, sprintf(
       "%s & %s & %s \\\\",
       model_clean, tp$perturbation[r], tipping_str))
