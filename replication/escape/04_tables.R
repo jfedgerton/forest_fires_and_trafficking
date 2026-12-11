@@ -695,11 +695,14 @@ for (lab in c("tf", "ue")) {
                  title = sprintf("Lagged Exposure (1 and 2 Quarters): %s", toupper(lab)),
                  label = sprintf("tab:lagged_exposure_%s", lab),
                  style.tex = style.tex("aer"),
-                 fitstat = ~ n + r2,
+                 fitstat = ~ n + r2 + ivwald1,
                  notes = paste("Outcome at quarter t on exposure at t-1 or t-2 (one lag per column).",
-                               "Reduced form on lagged VPD; IV: lagged total fire area instrumented by lagged VPD.",
+                               "Reduced form on lagged VPD; IV: lagged total fire area instrumented by lagged VPD",
+                               "(first-stage Wald F, two-way clustered, reported for the IV columns).",
                                "Last two columns: joint reduced form with VPD at t, t-1 and t-2 (rows where both",
-                               "lags exist; count, then binary). Municipality and year-quarter FE; two-way clustering."))
+                               "lags exist; count, then binary). Municipality and year-quarter FE; two-way clustering.",
+                               "VPD is persistent across quarters, so each separate-lag column also picks up VPD at",
+                               "the other quarters; read the separate-lag columns together with the joint reduced form."))
     write_tex(et, sprintf("tab_lagged_exposure_%s.tex", lab))
   }
 }

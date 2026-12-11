@@ -86,4 +86,30 @@ tl <- readLines(file.path(env4$tab_dir, "tab_lagged_exposure_tf.tex"))
 check(any(grepl("joint", tl, ignore.case = TRUE)) && any(grepl("total fire", tl, ignore.case = TRUE)) &&
         sum(grepl("vpd\\\\_max\\\\_q\\\\_lag2|vpd_max_q_lag2", tl)) >= 1,
       "(7b) lagged-exposure table includes the joint RF and notes the total-fire IV")
+# (8) Round 3: first-stage F on the lag-IV columns; persistence note.
+# Independent: the first stage fitted separately; with one instrument and
+# clustered SEs the first-stage Wald F is the squared clustered t of lagged VPD.
+fs_hand <- function(k) {
+  m <- fixest::feols(as.formula(sprintf("total_fire_area_km2_lag%d ~ vpd_max_q_lag%d | code_muni + yq", k, k)),
+                     data = merge(me, captured_all, by = c("code_muni", "year", "quarter")), cluster = ~code_muni + yq)
+  unname(fixest::tstat(m)[1])^2
+}
+captured_all <- NULL
+for (k in 1:2) {
+  pk <- prev_key(me$year, me$quarter, k)
+  srcf <- me[, .(code_muni, year, quarter, f = total_fire_area_km2, v = vpd_max_q)]
+  lk <- merge(data.table(code_muni = me$code_muni, year = pk$y, quarter = pk$q, oy = me$year, oq = me$quarter),
+              srcf, by = c("code_muni", "year", "quarter"), all.x = TRUE)
+  lk <- lk[, .(code_muni, year = oy, quarter = oq, f, v)]
+  setnames(lk, c("f", "v"), paste0(c("total_fire_area_km2_lag", "vpd_max_q_lag"), k))
+  captured_all <- if (is.null(captured_all)) lk else merge(captured_all, lk, by = c("code_muni", "year", "quarter"))
+}
+fsl <- grep("1st stage", tl, value = TRUE)
+fsv <- sub("^[^&]*&", "", fsl)
+nums <- as.numeric(unlist(regmatches(fsv, gregexpr("[0-9]+\\.?[0-9]*", fsv))))
+f1 <- fs_hand(1); f2 <- fs_hand(2)
+check(length(fsl) >= 1 && any(abs(nums / f1 - 1) < 5e-3) && any(abs(nums / f2 - 1) < 5e-3),
+      sprintf("(8a) lag-IV columns report the first-stage F (hand %.2f lag 1, %.2f lag 2)", f1, f2))
+check(any(grepl("VPD is persistent", tl)) && any(grepl("joint reduced form", tl, ignore.case = TRUE)),
+      "(8b) note: separate-lag columns reflect VPD persistence; read with the joint RF")
 finish("test_C109")
