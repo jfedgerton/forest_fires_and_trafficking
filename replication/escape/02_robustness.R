@@ -721,6 +721,64 @@ if (n_start_ok < n_start_expected) {
 }
 cat("  Start-year sensitivity done.\n")
 
+# =============================================================================
+# CHECK 11: LAGGED EXPOSURE (lag 1 and lag 2 quarters), TF and UE (C-109)
+# =============================================================================
+# Outcome at t on exposure at t-k (k = 1, 2), one model per lag: reduced form
+# on VPD(t-k) and IV with escaped area(t-k) instrumented by VPD(t-k).
+# Lags are taken within municipality from quarter t-k; NA (row dropped) when
+# t-k is not in the sample.
+cat("\n--- CHECK 11: LAGGED EXPOSURE (lag 1, lag 2) ---\n")
+
+merged_esc[, t_index := year * 4L + quarter]
+for (k in 1:2) {
+  for (v in c("vpd_max_q", "escaped_area_km2")) {
+    lag_col <- paste0(v, "_lag", k)
+    merged_esc[, (lag_col) := NA_real_]
+    lag_src <- merged_esc[, .(code_muni, t_index = t_index + k, src_x = as.numeric(get(v)))]
+    merged_esc[lag_src, (lag_col) := i.src_x, on = .(code_muni, t_index)]
+  }
+  cat(sprintf("  Lag %d: rows with lagged exposure: %d / %d\n", k,
+              sum(!is.na(merged_esc[[paste0("vpd_max_q_lag", k)]])), nrow(merged_esc)))
+}
+rm(lag_src)
+
+for (k in 1:2) {
+  vpd_k <- paste0("vpd_max_q_lag", k)
+  esc_k <- paste0("escaped_area_km2_lag", k)
+  for (i in seq_along(count_dvs)) {
+    label <- sub("_count", "", count_dvs[i])
+    for (form in c("count", "binary")) {
+      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+      robust_models[[paste0("lag", k, "_rf_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~", vpd_k, "| code_muni + yq")),
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) { cat("  RF lag error:", e$message, "\n"); NULL })
+
+      robust_models[[paste0("lag", k, "_iv_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", esc_k, "~", vpd_k)),
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) { cat("  IV lag error:", e$message, "\n"); NULL })
+    }
+  }
+}
+merged_esc[, c("t_index", "vpd_max_q_lag1", "vpd_max_q_lag2",
+               "escaped_area_km2_lag1", "escaped_area_km2_lag2") := NULL]
+lag_print <- robust_models[grep("^lag[12]_(rf|iv)_count_", names(robust_models))]
+lag_print <- lag_print[!sapply(lag_print, is.null)]
+if (length(lag_print) > 0) {
+  cat("  Lagged exposure (count outcomes, TF and UE):\n")
+  print(etable(lag_print, se.below = TRUE))
+}
+n_lag_expected <- 2L * 2L * 2L * length(count_dvs)
+n_lag_ok <- sum(!sapply(robust_models[grep("^lag[12]_", names(robust_models))], is.null))
+if (n_lag_ok < n_lag_expected) {
+  cat(sprintf("  WARNING: %d of %d lagged-exposure models failed (see errors above)\n",
+              n_lag_expected - n_lag_ok, n_lag_expected))
+}
+cat("  Lagged exposure done.\n")
+
 # Save robust models, stamped with the input-data fingerprint (C-014)
 attr(robust_models, "data_md5") <- DATA_MD5
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))

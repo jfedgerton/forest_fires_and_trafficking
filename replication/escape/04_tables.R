@@ -455,6 +455,34 @@ for (lab in c("tf", "ue")) {
 }
 
 # =============================================================================
+# TABLE 8E: LAGGED EXPOSURE (C-109)
+# =============================================================================
+cat("\n--- TABLE 8E: LAGGED EXPOSURE ---\n")
+
+for (lab in c("tf", "ue")) {
+  lag_mods <- list()
+  for (est in c("rf", "iv")) {
+    for (form in c("count", "binary")) {
+      for (k in 1:2) {
+        lag_mods[[paste0("lag", k, "_", est, "_", form)]] <- robust_models[[paste0("lag", k, "_", est, "_", form, "_", lab)]]
+      }
+    }
+  }
+  lag_mods <- lag_mods[!sapply(lag_mods, is.null)]
+  if (length(lag_mods) > 0) {
+    et <- etable(lag_mods, tex = TRUE,
+                 title = sprintf("Lagged Exposure (1 and 2 Quarters): %s", toupper(lab)),
+                 label = sprintf("tab:lagged_exposure_%s", lab),
+                 style.tex = style.tex("aer"),
+                 fitstat = ~ n + r2,
+                 notes = paste("Outcome at quarter t on exposure at t-1 or t-2 (one lag per column).",
+                               "Reduced form on lagged VPD; IV: lagged escaped area instrumented by lagged VPD.",
+                               "Municipality and year-quarter FE; two-way clustering."))
+    write_tex(et, sprintf("tab_lagged_exposure_%s.tex", lab))
+  }
+}
+
+# =============================================================================
 # TABLE 9: ROBUSTNESS — EXCLUDE UNCOVERED
 # =============================================================================
 cat("\n--- TABLE 9: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")
