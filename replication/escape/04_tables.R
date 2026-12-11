@@ -395,94 +395,6 @@ if (file.exists(perm_file)) {
 }
 
 # =============================================================================
-# TABLE 8C: APPENDIX — STATE x YEAR-QUARTER FE (C-103)
-# =============================================================================
-cat("\n--- TABLE 8C: APPENDIX STATE x YEAR-QUARTER FE ---\n")
-
-for (lab in c("tf", "ue")) {
-  ufyq_names <- c(paste0("ufyq_rf_base_count_", lab), paste0("ufyq_rf_count_", lab),
-                  paste0("ufyq_rf_base_binary_", lab), paste0("ufyq_rf_binary_", lab))
-  ufyq_mods <- robust_models[ufyq_names]
-  # Baseline IV from 01 next to the uf^yq IV
-  ufyq_mods[[paste0("iv_count_", lab)]]       <- all_models[[paste0("iv_count_", lab)]]
-  ufyq_mods[[paste0("ufyq_iv_count_", lab)]]  <- robust_models[[paste0("ufyq_iv_count_", lab)]]
-  ufyq_mods[[paste0("iv_binary_", lab)]]      <- all_models[[paste0("iv_binary_", lab)]]
-  ufyq_mods[[paste0("ufyq_iv_binary_", lab)]] <- robust_models[[paste0("ufyq_iv_binary_", lab)]]
-  ufyq_mods <- ufyq_mods[!sapply(ufyq_mods, is.null)]
-  if (length(ufyq_mods) > 0) {
-    et <- etable(ufyq_mods, tex = TRUE,
-                 title = sprintf("Appendix: State $\\times$ Year-Quarter Fixed Effects (%s)", toupper(lab)),
-                 label = sprintf("tab:app_ufyq_%s", lab),
-                 style.tex = style.tex("aer"),
-                 fitstat = ~ n + r2,
-                 notes = paste("Appendix diagnostic, not a headline specification. Pairs of columns:",
-                               "baseline municipality + year-quarter FE, then municipality + state",
-                               "$\\times$ year-quarter FE. Reduced form (VPD) and IV (escaped area",
-                               "instrumented by VPD). Two-way clustering on municipality and year-quarter."))
-    write_tex(et, sprintf("tab_app_ufyq_%s.tex", lab))
-  }
-}
-
-# =============================================================================
-# TABLE 8D: START-YEAR SENSITIVITY (C-107)
-# =============================================================================
-cat("\n--- TABLE 8D: START-YEAR SENSITIVITY ---\n")
-
-for (lab in c("tf", "ue")) {
-  for (est in c("rf", "iv")) {
-    sy_mods <- list()
-    # Baseline (full sample): RF from 02 CHECK 9, IV from 01
-    for (form in c("count", "binary")) {
-      sy_mods[[paste0("base_", form)]] <- if (est == "rf") robust_models[[paste0("ufyq_rf_base_", form, "_", lab)]] else all_models[[paste0("iv_", form, "_", lab)]]
-      for (start_yr in c(2014L, 2016L, 2019L)) {
-        sy_mods[[paste0("start", start_yr, "_", form)]] <- robust_models[[paste0("start", start_yr, "_", est, "_", form, "_", lab)]]
-      }
-    }
-    sy_mods <- sy_mods[!sapply(sy_mods, is.null)]
-    if (length(sy_mods) > 0) {
-      et <- etable(sy_mods, tex = TRUE,
-                   title = sprintf("Start-Year Sensitivity: %s, %s", toupper(lab),
-                                   if (est == "rf") "Reduced Form" else "IV (Escaped Area)"),
-                   label = sprintf("tab:start_year_%s_%s", est, lab),
-                   style.tex = style.tex("aer"),
-                   fitstat = ~ n + r2,
-                   notes = paste("Columns: full sample (baseline), then samples starting in 2014, 2016 and 2019;",
-                                 "count outcome first, then binary. Municipality and year-quarter FE;",
-                                 "two-way clustering on municipality and year-quarter."))
-      write_tex(et, sprintf("tab_start_year_%s_%s.tex", est, lab))
-    }
-  }
-}
-
-# =============================================================================
-# TABLE 8E: LAGGED EXPOSURE (C-109)
-# =============================================================================
-cat("\n--- TABLE 8E: LAGGED EXPOSURE ---\n")
-
-for (lab in c("tf", "ue")) {
-  lag_mods <- list()
-  for (est in c("rf", "iv")) {
-    for (form in c("count", "binary")) {
-      for (k in 1:2) {
-        lag_mods[[paste0("lag", k, "_", est, "_", form)]] <- robust_models[[paste0("lag", k, "_", est, "_", form, "_", lab)]]
-      }
-    }
-  }
-  lag_mods <- lag_mods[!sapply(lag_mods, is.null)]
-  if (length(lag_mods) > 0) {
-    et <- etable(lag_mods, tex = TRUE,
-                 title = sprintf("Lagged Exposure (1 and 2 Quarters): %s", toupper(lab)),
-                 label = sprintf("tab:lagged_exposure_%s", lab),
-                 style.tex = style.tex("aer"),
-                 fitstat = ~ n + r2,
-                 notes = paste("Outcome at quarter t on exposure at t-1 or t-2 (one lag per column).",
-                               "Reduced form on lagged VPD; IV: lagged escaped area instrumented by lagged VPD.",
-                               "Municipality and year-quarter FE; two-way clustering."))
-    write_tex(et, sprintf("tab_lagged_exposure_%s.tex", lab))
-  }
-}
-
-# =============================================================================
 # TABLE 9: ROBUSTNESS — EXCLUDE UNCOVERED
 # =============================================================================
 cat("\n--- TABLE 9: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")
@@ -540,6 +452,94 @@ if (length(season_mods) > 0) {
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"))
   write_tex(et, "tab_seasonality.tex")
+}
+
+# =============================================================================
+# TABLE 11B: APPENDIX — STATE x YEAR-QUARTER FE (C-103)
+# =============================================================================
+cat("\n--- TABLE 11B: APPENDIX STATE x YEAR-QUARTER FE ---\n")
+
+for (lab in c("tf", "ue")) {
+  ufyq_names <- c(paste0("ufyq_rf_base_count_", lab), paste0("ufyq_rf_count_", lab),
+                  paste0("ufyq_rf_base_binary_", lab), paste0("ufyq_rf_binary_", lab))
+  ufyq_mods <- robust_models[ufyq_names]
+  # Baseline IV from 01 next to the uf^yq IV
+  ufyq_mods[[paste0("iv_count_", lab)]]       <- all_models[[paste0("iv_count_", lab)]]
+  ufyq_mods[[paste0("ufyq_iv_count_", lab)]]  <- robust_models[[paste0("ufyq_iv_count_", lab)]]
+  ufyq_mods[[paste0("iv_binary_", lab)]]      <- all_models[[paste0("iv_binary_", lab)]]
+  ufyq_mods[[paste0("ufyq_iv_binary_", lab)]] <- robust_models[[paste0("ufyq_iv_binary_", lab)]]
+  ufyq_mods <- ufyq_mods[!sapply(ufyq_mods, is.null)]
+  if (length(ufyq_mods) > 0) {
+    et <- etable(ufyq_mods, tex = TRUE,
+                 title = sprintf("Appendix: State $\\times$ Year-Quarter Fixed Effects (%s)", toupper(lab)),
+                 label = sprintf("tab:app_ufyq_%s", lab),
+                 style.tex = style.tex("aer"),
+                 fitstat = ~ n + r2,
+                 notes = paste("Appendix diagnostic, not a headline specification. Pairs of columns:",
+                               "baseline municipality + year-quarter FE, then municipality + state",
+                               "$\\times$ year-quarter FE. Reduced form (VPD) and IV (escaped area",
+                               "instrumented by VPD). Two-way clustering on municipality and year-quarter."))
+    write_tex(et, sprintf("tab_app_ufyq_%s.tex", lab))
+  }
+}
+
+# =============================================================================
+# TABLE 11C: START-YEAR SENSITIVITY (C-107)
+# =============================================================================
+cat("\n--- TABLE 11C: START-YEAR SENSITIVITY ---\n")
+
+for (lab in c("tf", "ue")) {
+  for (est in c("rf", "iv")) {
+    sy_mods <- list()
+    # Baseline (full sample): RF from 02 CHECK 9, IV from 01
+    for (form in c("count", "binary")) {
+      sy_mods[[paste0("base_", form)]] <- if (est == "rf") robust_models[[paste0("ufyq_rf_base_", form, "_", lab)]] else all_models[[paste0("iv_", form, "_", lab)]]
+      for (start_yr in c(2014L, 2016L, 2019L)) {
+        sy_mods[[paste0("start", start_yr, "_", form)]] <- robust_models[[paste0("start", start_yr, "_", est, "_", form, "_", lab)]]
+      }
+    }
+    sy_mods <- sy_mods[!sapply(sy_mods, is.null)]
+    if (length(sy_mods) > 0) {
+      et <- etable(sy_mods, tex = TRUE,
+                   title = sprintf("Start-Year Sensitivity: %s, %s", toupper(lab),
+                                   if (est == "rf") "Reduced Form" else "IV (Escaped Area)"),
+                   label = sprintf("tab:start_year_%s_%s", est, lab),
+                   style.tex = style.tex("aer"),
+                   fitstat = ~ n + r2,
+                   notes = paste("Columns: full sample (baseline), then samples starting in 2014, 2016 and 2019;",
+                                 "count outcome first, then binary. Municipality and year-quarter FE;",
+                                 "two-way clustering on municipality and year-quarter."))
+      write_tex(et, sprintf("tab_start_year_%s_%s.tex", est, lab))
+    }
+  }
+}
+
+# =============================================================================
+# TABLE 11D: LAGGED EXPOSURE (C-109)
+# =============================================================================
+cat("\n--- TABLE 11D: LAGGED EXPOSURE ---\n")
+
+for (lab in c("tf", "ue")) {
+  lag_mods <- list()
+  for (est in c("rf", "iv")) {
+    for (form in c("count", "binary")) {
+      for (k in 1:2) {
+        lag_mods[[paste0("lag", k, "_", est, "_", form)]] <- robust_models[[paste0("lag", k, "_", est, "_", form, "_", lab)]]
+      }
+    }
+  }
+  lag_mods <- lag_mods[!sapply(lag_mods, is.null)]
+  if (length(lag_mods) > 0) {
+    et <- etable(lag_mods, tex = TRUE,
+                 title = sprintf("Lagged Exposure (1 and 2 Quarters): %s", toupper(lab)),
+                 label = sprintf("tab:lagged_exposure_%s", lab),
+                 style.tex = style.tex("aer"),
+                 fitstat = ~ n + r2,
+                 notes = paste("Outcome at quarter t on exposure at t-1 or t-2 (one lag per column).",
+                               "Reduced form on lagged VPD; IV: lagged escaped area instrumented by lagged VPD.",
+                               "Municipality and year-quarter FE; two-way clustering."))
+    write_tex(et, sprintf("tab_lagged_exposure_%s.tex", lab))
+  }
 }
 
 # =============================================================================

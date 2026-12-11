@@ -43,7 +43,7 @@ env4$tab_dir <- file.path(env4$OUT_DIR, "tables"); dir.create(env4$tab_dir)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
 env4$robust_models <- rm_
 env4$all_models <- list()
-eval_block(f04, "^# TABLE 8D:", "^# TABLE 9:", env4)
+eval_block(f04, "^# TABLE 11C:", "^# TABLE 11D:", env4)
 check(all(file.exists(file.path(env4$tab_dir, c("tab_start_year_rf_tf.tex", "tab_start_year_iv_ue.tex")))),
       "(5) 04 writes start-year tables")
 finish("test_C107")

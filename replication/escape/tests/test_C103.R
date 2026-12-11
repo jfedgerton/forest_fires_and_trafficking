@@ -51,7 +51,7 @@ env4$tab_dir <- file.path(env4$OUT_DIR, "tables"); dir.create(env4$tab_dir)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
 env4$robust_models <- rm_
 env4$all_models <- list(iv_count_tf = feols(tf_count ~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q, me))
-eval_block(f04, "^# TABLE 8C:", "^# TABLE 9:", env4)
+eval_block(f04, "^# TABLE 11B:", "^# TABLE 11C:", env4)
 tl <- readLines(file.path(env4$tab_dir, "tab_app_ufyq_tf.tex"))
 check(any(grepl("Appendix", tl)) && any(grepl("not a headline", tl)), "(6) 04 writes appendix-labelled uf^yq table")
 finish("test_C103")

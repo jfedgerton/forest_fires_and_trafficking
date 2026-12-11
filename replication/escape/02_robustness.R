@@ -400,6 +400,155 @@ cat("  Seasonality done.\n")
 merged_esc[, c("q1","q2","q3","q4","esc_q1","esc_q2","esc_q3","esc_q4") := NULL]
 
 # =============================================================================
+# CHECK 9: STATE x YEAR-QUARTER FE (appendix / diagnostic only, not headline) (C-103)
+# =============================================================================
+# Reduced form and IV with municipality + state^year-quarter FE, against the
+# baseline municipality + year-quarter FE. Absorbs state-level seasonality in
+# VPD. Appendix check only.
+cat("\n--- CHECK 9: STATE x YEAR-QUARTER FE (appendix only) ---\n")
+
+for (i in seq_along(count_dvs)) {
+  label <- sub("_count", "", count_dvs[i])
+  for (form in c("count", "binary")) {
+    dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+    # Baseline reduced form (municipality + year-quarter FE)
+    robust_models[[paste0("ufyq_rf_base_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  RF base error:", e$message, "\n"); NULL })
+
+    # Reduced form, municipality + state^year-quarter FE
+    robust_models[[paste0("ufyq_rf_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + state_code^yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  RF uf^yq error:", e$message, "\n"); NULL })
+
+    # IV (escaped area instrumented by VPD), municipality + state^year-quarter FE;
+    # the baseline IV is iv_<form>_<label> in all_models (01)
+    robust_models[[paste0("ufyq_iv_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | escaped_area_km2 ~ vpd_max_q")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  IV uf^yq error:", e$message, "\n"); NULL })
+  }
+}
+ufyq_print <- robust_models[grep("^ufyq_", names(robust_models))]
+ufyq_print <- ufyq_print[!sapply(ufyq_print, is.null)]
+if (length(ufyq_print) > 0) {
+  cat("  State x year-quarter FE (appendix):\n")
+  print(etable(ufyq_print, se.below = TRUE))
+}
+if (length(ufyq_print) < 3L * 2L * length(count_dvs)) {
+  cat(sprintf("  WARNING: %d of %d uf^yq models failed (see errors above)\n",
+              3L * 2L * length(count_dvs) - length(ufyq_print), 3L * 2L * length(count_dvs)))
+}
+cat("  uf^yq FE check done.\n")
+
+# =============================================================================
+# CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) (C-107)
+# =============================================================================
+# The CAR snapshot is from 2026; later start years reduce the gap between the
+# fire and the property boundaries used to classify it. Same RF and IV as the
+# baseline (start year = first sample year), re-estimated on year >= start.
+cat("\n--- CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) ---\n")
+
+for (start_yr in c(2014L, 2016L, 2019L)) {
+  sub_dt <- merged_esc[year >= start_yr]
+  cat(sprintf("  Start %d: %d rows, %d munis, years %d-%d\n", start_yr, nrow(sub_dt),
+              uniqueN(sub_dt$code_muni), min(sub_dt$year), max(sub_dt$year)))
+  if (nrow(sub_dt) == 0) stop(sprintf("Start-year sensitivity: no rows with year >= %d", start_yr))
+
+  for (i in seq_along(count_dvs)) {
+    label <- sub("_count", "", count_dvs[i])
+    for (form in c("count", "binary")) {
+      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+      robust_models[[paste0("start", start_yr, "_rf_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
+
+      robust_models[[paste0("start", start_yr, "_iv_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+    }
+  }
+}
+rm(sub_dt)
+start_print <- robust_models[grep("^start[0-9]{4}_(rf|iv)_count_", names(robust_models))]
+start_print <- start_print[!sapply(start_print, is.null)]
+if (length(start_print) > 0) {
+  cat("  Start-year sensitivity (count outcomes):\n")
+  print(etable(start_print, se.below = TRUE))
+}
+n_start_expected <- 3L * 2L * 2L * length(count_dvs)
+n_start_ok <- sum(!sapply(robust_models[grep("^start[0-9]{4}_", names(robust_models))], is.null))
+if (n_start_ok < n_start_expected) {
+  cat(sprintf("  WARNING: %d of %d start-year models failed (see errors above)\n",
+              n_start_expected - n_start_ok, n_start_expected))
+}
+cat("  Start-year sensitivity done.\n")
+
+# =============================================================================
+# CHECK 11: LAGGED EXPOSURE (lag 1 and lag 2 quarters), TF and UE (C-109)
+# =============================================================================
+# Outcome at t on exposure at t-k (k = 1, 2), one model per lag: reduced form
+# on VPD(t-k) and IV with escaped area(t-k) instrumented by VPD(t-k).
+# Lags are taken within municipality from quarter t-k; NA (row dropped) when
+# t-k is not in the sample.
+cat("\n--- CHECK 11: LAGGED EXPOSURE (lag 1, lag 2) ---\n")
+
+merged_esc[, t_index := year * 4L + quarter]
+for (k in 1:2) {
+  for (v in c("vpd_max_q", "escaped_area_km2")) {
+    lag_col <- paste0(v, "_lag", k)
+    merged_esc[, (lag_col) := NA_real_]
+    lag_src <- merged_esc[, .(code_muni, t_index = t_index + k, src_x = as.numeric(get(v)))]
+    merged_esc[lag_src, (lag_col) := i.src_x, on = .(code_muni, t_index)]
+  }
+  cat(sprintf("  Lag %d: rows with lagged exposure: %d / %d\n", k,
+              sum(!is.na(merged_esc[[paste0("vpd_max_q_lag", k)]])), nrow(merged_esc)))
+}
+rm(lag_src)
+
+for (k in 1:2) {
+  vpd_k <- paste0("vpd_max_q_lag", k)
+  esc_k <- paste0("escaped_area_km2_lag", k)
+  for (i in seq_along(count_dvs)) {
+    label <- sub("_count", "", count_dvs[i])
+    for (form in c("count", "binary")) {
+      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+      robust_models[[paste0("lag", k, "_rf_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~", vpd_k, "| code_muni + yq")),
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) { cat("  RF lag error:", e$message, "\n"); NULL })
+
+      robust_models[[paste0("lag", k, "_iv_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", esc_k, "~", vpd_k)),
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) { cat("  IV lag error:", e$message, "\n"); NULL })
+    }
+  }
+}
+merged_esc[, c("t_index", "vpd_max_q_lag1", "vpd_max_q_lag2",
+               "escaped_area_km2_lag1", "escaped_area_km2_lag2") := NULL]
+lag_print <- robust_models[grep("^lag[12]_(rf|iv)_count_", names(robust_models))]
+lag_print <- lag_print[!sapply(lag_print, is.null)]
+if (length(lag_print) > 0) {
+  cat("  Lagged exposure (count outcomes, TF and UE):\n")
+  print(etable(lag_print, se.below = TRUE))
+}
+n_lag_expected <- 2L * 2L * 2L * length(count_dvs)
+n_lag_ok <- sum(!sapply(robust_models[grep("^lag[12]_", names(robust_models))], is.null))
+if (n_lag_ok < n_lag_expected) {
+  cat(sprintf("  WARNING: %d of %d lagged-exposure models failed (see errors above)\n",
+              n_lag_expected - n_lag_ok, n_lag_expected))
+}
+cat("  Lagged exposure done.\n")
+
+# =============================================================================
 # CHECK 7: ANDERSON-RUBIN CONFIDENCE SETS
 # =============================================================================
 cat("\n--- CHECK 7: ANDERSON-RUBIN CONFIDENCE SETS ---\n")
@@ -629,155 +778,6 @@ for (lab in c("tf", "ue")) {
               paste(loo_b[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
   if (nrow(loo_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 }
-
-# =============================================================================
-# CHECK 9: STATE x YEAR-QUARTER FE (appendix / diagnostic only, not headline) (C-103)
-# =============================================================================
-# Reduced form and IV with municipality + state^year-quarter FE, against the
-# baseline municipality + year-quarter FE. Absorbs state-level seasonality in
-# VPD. Appendix check only.
-cat("\n--- CHECK 9: STATE x YEAR-QUARTER FE (appendix only) ---\n")
-
-for (i in seq_along(count_dvs)) {
-  label <- sub("_count", "", count_dvs[i])
-  for (form in c("count", "binary")) {
-    dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
-
-    # Baseline reduced form (municipality + year-quarter FE)
-    robust_models[[paste0("ufyq_rf_base_", form, "_", label)]] <- tryCatch(
-      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
-      error = function(e) { cat("  RF base error:", e$message, "\n"); NULL })
-
-    # Reduced form, municipality + state^year-quarter FE
-    robust_models[[paste0("ufyq_rf_", form, "_", label)]] <- tryCatch(
-      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + state_code^yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
-      error = function(e) { cat("  RF uf^yq error:", e$message, "\n"); NULL })
-
-    # IV (escaped area instrumented by VPD), municipality + state^year-quarter FE;
-    # the baseline IV is iv_<form>_<label> in all_models (01)
-    robust_models[[paste0("ufyq_iv_", form, "_", label)]] <- tryCatch(
-      feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | escaped_area_km2 ~ vpd_max_q")),
-            data = merged_esc, cluster = ~code_muni + yq),
-      error = function(e) { cat("  IV uf^yq error:", e$message, "\n"); NULL })
-  }
-}
-ufyq_print <- robust_models[grep("^ufyq_", names(robust_models))]
-ufyq_print <- ufyq_print[!sapply(ufyq_print, is.null)]
-if (length(ufyq_print) > 0) {
-  cat("  State x year-quarter FE (appendix):\n")
-  print(etable(ufyq_print, se.below = TRUE))
-}
-if (length(ufyq_print) < 3L * 2L * length(count_dvs)) {
-  cat(sprintf("  WARNING: %d of %d uf^yq models failed (see errors above)\n",
-              3L * 2L * length(count_dvs) - length(ufyq_print), 3L * 2L * length(count_dvs)))
-}
-cat("  uf^yq FE check done.\n")
-
-# =============================================================================
-# CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) (C-107)
-# =============================================================================
-# The CAR snapshot is from 2026; later start years reduce the gap between the
-# fire and the property boundaries used to classify it. Same RF and IV as the
-# baseline (start year = first sample year), re-estimated on year >= start.
-cat("\n--- CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) ---\n")
-
-for (start_yr in c(2014L, 2016L, 2019L)) {
-  sub_dt <- merged_esc[year >= start_yr]
-  cat(sprintf("  Start %d: %d rows, %d munis, years %d-%d\n", start_yr, nrow(sub_dt),
-              uniqueN(sub_dt$code_muni), min(sub_dt$year), max(sub_dt$year)))
-  if (nrow(sub_dt) == 0) stop(sprintf("Start-year sensitivity: no rows with year >= %d", start_yr))
-
-  for (i in seq_along(count_dvs)) {
-    label <- sub("_count", "", count_dvs[i])
-    for (form in c("count", "binary")) {
-      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
-
-      robust_models[[paste0("start", start_yr, "_rf_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-              data = sub_dt, cluster = ~code_muni + yq),
-        error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
-
-      robust_models[[paste0("start", start_yr, "_iv_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-              data = sub_dt, cluster = ~code_muni + yq),
-        error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
-    }
-  }
-}
-rm(sub_dt)
-start_print <- robust_models[grep("^start[0-9]{4}_(rf|iv)_count_", names(robust_models))]
-start_print <- start_print[!sapply(start_print, is.null)]
-if (length(start_print) > 0) {
-  cat("  Start-year sensitivity (count outcomes):\n")
-  print(etable(start_print, se.below = TRUE))
-}
-n_start_expected <- 3L * 2L * 2L * length(count_dvs)
-n_start_ok <- sum(!sapply(robust_models[grep("^start[0-9]{4}_", names(robust_models))], is.null))
-if (n_start_ok < n_start_expected) {
-  cat(sprintf("  WARNING: %d of %d start-year models failed (see errors above)\n",
-              n_start_expected - n_start_ok, n_start_expected))
-}
-cat("  Start-year sensitivity done.\n")
-
-# =============================================================================
-# CHECK 11: LAGGED EXPOSURE (lag 1 and lag 2 quarters), TF and UE (C-109)
-# =============================================================================
-# Outcome at t on exposure at t-k (k = 1, 2), one model per lag: reduced form
-# on VPD(t-k) and IV with escaped area(t-k) instrumented by VPD(t-k).
-# Lags are taken within municipality from quarter t-k; NA (row dropped) when
-# t-k is not in the sample.
-cat("\n--- CHECK 11: LAGGED EXPOSURE (lag 1, lag 2) ---\n")
-
-merged_esc[, t_index := year * 4L + quarter]
-for (k in 1:2) {
-  for (v in c("vpd_max_q", "escaped_area_km2")) {
-    lag_col <- paste0(v, "_lag", k)
-    merged_esc[, (lag_col) := NA_real_]
-    lag_src <- merged_esc[, .(code_muni, t_index = t_index + k, src_x = as.numeric(get(v)))]
-    merged_esc[lag_src, (lag_col) := i.src_x, on = .(code_muni, t_index)]
-  }
-  cat(sprintf("  Lag %d: rows with lagged exposure: %d / %d\n", k,
-              sum(!is.na(merged_esc[[paste0("vpd_max_q_lag", k)]])), nrow(merged_esc)))
-}
-rm(lag_src)
-
-for (k in 1:2) {
-  vpd_k <- paste0("vpd_max_q_lag", k)
-  esc_k <- paste0("escaped_area_km2_lag", k)
-  for (i in seq_along(count_dvs)) {
-    label <- sub("_count", "", count_dvs[i])
-    for (form in c("count", "binary")) {
-      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
-
-      robust_models[[paste0("lag", k, "_rf_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~", vpd_k, "| code_muni + yq")),
-              data = merged_esc, cluster = ~code_muni + yq),
-        error = function(e) { cat("  RF lag error:", e$message, "\n"); NULL })
-
-      robust_models[[paste0("lag", k, "_iv_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", esc_k, "~", vpd_k)),
-              data = merged_esc, cluster = ~code_muni + yq),
-        error = function(e) { cat("  IV lag error:", e$message, "\n"); NULL })
-    }
-  }
-}
-merged_esc[, c("t_index", "vpd_max_q_lag1", "vpd_max_q_lag2",
-               "escaped_area_km2_lag1", "escaped_area_km2_lag2") := NULL]
-lag_print <- robust_models[grep("^lag[12]_(rf|iv)_count_", names(robust_models))]
-lag_print <- lag_print[!sapply(lag_print, is.null)]
-if (length(lag_print) > 0) {
-  cat("  Lagged exposure (count outcomes, TF and UE):\n")
-  print(etable(lag_print, se.below = TRUE))
-}
-n_lag_expected <- 2L * 2L * 2L * length(count_dvs)
-n_lag_ok <- sum(!sapply(robust_models[grep("^lag[12]_", names(robust_models))], is.null))
-if (n_lag_ok < n_lag_expected) {
-  cat(sprintf("  WARNING: %d of %d lagged-exposure models failed (see errors above)\n",
-              n_lag_expected - n_lag_ok, n_lag_expected))
-}
-cat("  Lagged exposure done.\n")
 
 # Save robust models, stamped with the input-data fingerprint (C-014)
 attr(robust_models, "data_md5") <- DATA_MD5
