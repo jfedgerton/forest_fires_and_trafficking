@@ -10,6 +10,21 @@ cat("\n\n============================================\n")
 cat("03_STRESS_TEST: MEASUREMENT PERTURBATION\n")
 cat("============================================\n\n")
 
+# Clear this stage's own outputs and stamps before running (round 3; checkpoints kept)
+clear_stage_outputs("03_stress_test.R", c(
+  "stress_test_results.rds",
+  "stress_test_failures.rds",
+  "stress_tipping_points.rds",
+  "stress_tipping_summary.csv",
+  "stress_s1_draws.rds",
+  "stress_s1_summary.csv",
+  "stress_s1_tipping.csv",
+  "stress_r6_draws.rds",
+  "stress_r6_summary.csv",
+  "stress_r6_tipping.csv",
+  "stress_r6_p1_problem.rds"))
+# end clear stage outputs
+
 # stressTestR must be pre-installed at the pinned commit (no run-time install, C-009);
 # any other commit stops unless ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1:
 #   remotes::install_github("jfedgerton/stressTestR@7bb34201ea1943232522b845cf2edcd41417a7f7")

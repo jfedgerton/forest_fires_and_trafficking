@@ -132,4 +132,28 @@ r5 <- tryCatch({ e5$check_stamp(file.path(e5$OUT_DIR, "f.csv")); "ok" }, error =
 check(grepl("provenance mismatch", r5), "(5e) output stamped before failed_tiles.csv appeared -> check_stamp stops")
 invisible(capture.output(ck <- e5$ckpt_load("t", list(a = 1))))
 check(is.null(ck), "(5f) checkpoint from the old fingerprint ignored")
+
+# (6) Round 3: each stage deletes its own outputs and their stamps (not
+#     checkpoints, not other stages' outputs) before running. Written files are
+#     read from each script's saveRDS / fwrite calls (as in (1c)).
+written_by <- list()
+for (fn in c("01_analysis.R", "02_robustness.R", "03_stress_test.R")) {
+  src <- paste(readLines(file.path(ESC_DIR, fn)), collapse = "\n")
+  w <- unique(regmatches(src, gregexpr('(saveRDS|fwrite)\\([^;]*?file\\.path\\(OUT_DIR, "[^"]+"\\)', src))[[1]])
+  written_by[[fn]] <- unique(sub('.*file\\.path\\(OUT_DIR, "([^"]+)"\\).*', "\\1", w))
+}
+for (fn in names(written_by)) {
+  e6 <- new.env(); e6$OUT_DIR <- new_base("c014clr"); e6$DATA_MD5 <- "test"; prep_01_env(e6)
+  dir.create(file.path(e6$OUT_DIR, "checkpoints"), showWarnings = FALSE)
+  writeLines("old", file.path(e6$OUT_DIR, "checkpoints", "x.rds"))
+  for (f in unlist(written_by)) { writeLines("old", file.path(e6$OUT_DIR, f)); writeLines("old", file.path(e6$OUT_DIR, paste0(f, ".md5stamp"))) }
+  rc <- tryCatch({ invisible(capture.output(eval_block(file.path(ESC_DIR, fn), "^# Clear this stage's own outputs", "^# end clear stage outputs", e6))); "ok" },
+                 error = function(e) conditionMessage(e))
+  own <- written_by[[fn]]; others <- setdiff(unlist(written_by[names(written_by) != fn]), own)
+  gone <- !file.exists(file.path(e6$OUT_DIR, own)) & !file.exists(file.path(e6$OUT_DIR, paste0(own, ".md5stamp")))
+  kept <- file.exists(file.path(e6$OUT_DIR, others)) & file.exists(file.path(e6$OUT_DIR, paste0(others, ".md5stamp")))
+  if (!all(gone)) cat("    not cleared:", own[!gone], "\n")
+  check(rc == "ok" && length(own) > 0 && all(gone) && all(kept) && file.exists(file.path(e6$OUT_DIR, "checkpoints", "x.rds")),
+        sprintf("(6) %s clears its %d outputs + stamps, keeps %d other-stage outputs and checkpoints (%s)", fn, length(own), length(others), rc))
+}
 finish("test_C014")

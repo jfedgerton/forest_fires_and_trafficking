@@ -9,6 +9,20 @@ cat("\n\n============================================\n")
 cat("01_ANALYSIS: MAIN ESCAPE MECHANISM MODELS\n")
 cat("============================================\n\n")
 
+# Clear this stage's own outputs and stamps before running (round 3; checkpoints kept)
+clear_stage_outputs("01_analysis.R", c(
+  "rw_primary_family.csv",
+  "rw_primary_family_draws.rds",
+  "cf_bootstrap_results.rds",
+  "hr_wald_tests.csv",
+  "descriptive_stats.csv",
+  "all_models.rds",
+  "cf_ppmlfs_results.rds",
+  "cf_ppmlfs_failures.csv",
+  "cf_bootstrap_state_failed_draws.rds",
+  "cf_bootstrap_state_results.rds"))
+# end clear stage outputs
+
 # Storage for all model objects (used by 04_tables.R)
 all_models <- list()
 

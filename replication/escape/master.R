@@ -147,6 +147,22 @@ check_stamp <- function(path) {
   }
   invisible(TRUE)
 }
+# Stale outputs (round 3): each stage (01, 02, 03) first deletes its own
+# outputs and their .md5stamp files (not checkpoints), so a stage that fails
+# part-way cannot leave older stamped outputs for 04 to read.
+clear_stage_outputs <- function(stage, files) {
+  n_rm <- 0L
+  for (f in files) {
+    for (p in c(file.path(OUT_DIR, f), paste0(file.path(OUT_DIR, f), ".md5stamp"))) {
+      if (file.exists(p)) {
+        if (!file.remove(p)) stop(sprintf("%s: could not remove old output %s", stage, p))
+        n_rm <- n_rm + 1L
+      }
+    }
+  }
+  cat(sprintf("  %s: removed %d old output / stamp file(s) before running (checkpoints kept)\n", stage, n_rm))
+  invisible(n_rm)
+}
 # end provenance and checkpoints
 cat(sprintf("Escape: %d rows, %d cols\n", nrow(escape), ncol(escape)))
 

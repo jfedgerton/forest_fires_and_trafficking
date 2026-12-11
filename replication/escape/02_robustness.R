@@ -9,6 +9,17 @@ cat("\n\n============================================\n")
 cat("02_ROBUSTNESS: ESCAPE MECHANISM CHECKS\n")
 cat("============================================\n\n")
 
+# Clear this stage's own outputs and stamps before running (round 3; checkpoints kept)
+clear_stage_outputs("02_robustness.R", c(
+  "placebo_timing.csv",
+  "placebo_permutation_draws.rds",
+  "placebo_permutation.csv",
+  "ar_confidence_sets.rds",
+  "leave_one_out_state.csv",
+  "leave_one_out_state_failures.csv",
+  "robust_models.rds"))
+# end clear stage outputs
+
 # Load models from 01 if not in environment
 if (!exists("all_models")) {
   check_stamp(file.path(OUT_DIR, "all_models.rds"))
