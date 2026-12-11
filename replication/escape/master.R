@@ -37,6 +37,7 @@ N_PERM     <- 2000       # P-c state x year block permutation draws (02, C-102)
 S1_REP     <- 500        # S1 noise replications per grid point (03, C-118)
 R6_REP     <- 200        # R6 systematic-injection replications per grid point (03, C-118)
 N_RW       <- 1000       # Romano-Wolf bootstrap draws, provisional primary family (01, C-120)
+CKPT_EVERY <- 250        # draws between checkpoints in P-c, D2 and RW (S1/R6: every grid point)
 
 # Create output directory
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
@@ -78,6 +79,44 @@ ESCAPE_MD5 <- unname(tools::md5sum(ESCAPE_PATH))
 # Data fingerprint stamped on saved model objects and checked on reload (C-014)
 DATA_MD5 <- paste0("panel:", PANEL_MD5, ";escape:", ESCAPE_MD5)
 cat(sprintf("Escape md5: %s\n", ESCAPE_MD5))
+
+# ---------------------------------------------------------------------------
+# Output provenance and checkpoints
+# ---------------------------------------------------------------------------
+# Checkpoints (red-team N9): long loops (P-c permutation, D2 state bootstrap,
+# Romano-Wolf, S1, R6) save their state, the RNG state and the progress to
+# OUT_DIR/checkpoints/<name>.rds after each block of draws / grid point. On a
+# rerun, a checkpoint whose DATA_MD5 and config match is loaded and the loop
+# resumes after the last completed block with the saved RNG state, so the
+# results equal those of an uninterrupted run. The config includes the md5 of
+# the script that owns the loop, so a code change invalidates its checkpoints.
+# Any mismatch -> ignored.
+CKPT_DIR <- file.path(OUT_DIR, "checkpoints")
+dir.create(CKPT_DIR, recursive = TRUE, showWarnings = FALSE)
+code_md5_of <- function(f) {
+  if (exists("script_dir") && file.exists(file.path(script_dir, f))) unname(tools::md5sum(file.path(script_dir, f))) else "unknown"
+}
+ckpt_load <- function(name, config) {
+  p <- file.path(CKPT_DIR, paste0(name, ".rds"))
+  if (!file.exists(p)) return(NULL)
+  ck <- readRDS(p)
+  if (!identical(ck$data_md5, DATA_MD5) || !identical(ck$config, config)) {
+    cat(sprintf("  Checkpoint %s ignored (data or config mismatch); starting from scratch\n", name))
+    return(NULL)
+  }
+  assign(".Random.seed", ck$rng, envir = globalenv())
+  cat(sprintf("  Checkpoint %s loaded: resuming after %s\n", name, ck$progress))
+  ck$state
+}
+ckpt_save <- function(name, config, state, progress) {
+  p <- file.path(CKPT_DIR, paste0(name, ".rds"))
+  tmp <- paste0(p, ".tmp")
+  saveRDS(list(data_md5 = DATA_MD5, config = config, rng = get(".Random.seed", envir = globalenv()),
+               state = state, progress = progress), tmp)
+  file.rename(tmp, p)
+  invisible(TRUE)
+}
+# end provenance and checkpoints
 cat(sprintf("Escape: %d rows, %d cols\n", nrow(escape), ncol(escape)))
 
 # Type coercion for merge keys

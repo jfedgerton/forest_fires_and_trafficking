@@ -132,3 +132,13 @@ eval_block <- function(file, start_pat, end_pat, env) {
   if (n_run == 0L) stop("eval_block: no expressions in range")
   invisible(n_run)
 }
+
+# Load master.R's provenance / checkpoint helpers into a test environment that
+# already has OUT_DIR and DATA_MD5 (used when evaluating script blocks).
+prep_01_env <- function(env) {
+  if (is.null(env$OUT_DIR)) stop("prep_01_env: env$OUT_DIR not set")
+  if (is.null(env$DATA_MD5)) env$DATA_MD5 <- "test"
+  if (is.null(env$CKPT_EVERY)) env$CKPT_EVERY <- 250L
+  eval_block(MASTER, "^# Output provenance and checkpoints", "^# end provenance and checkpoints", env)
+  invisible(env)
+}

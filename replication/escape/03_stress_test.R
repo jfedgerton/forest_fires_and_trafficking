@@ -404,8 +404,14 @@ s1_draws <- data.table(perturbation = character(), grid_value = numeric(), rep =
 s1_fail <- data.table(perturbation = character(), grid_value = numeric(), rep = integer(), estimator = character())
 
 set.seed(123)
+# Checkpoint (N9): one save per completed grid point; resume skips completed ones
+s1_cfg <- list(code = code_md5_of("03_stress_test.R"), rep = as.integer(S1_REP), seed = 123L, k = S1_K_GRID, r = S1_FN_GRID, n = nrow(s1_dt))
+s1_done <- character(0)
+s1_ck <- ckpt_load("stress_s1", s1_cfg)
+if (!is.null(s1_ck)) { s1_draws <- s1_ck$s1_draws; s1_fail <- s1_ck$s1_fail; s1_done <- s1_ck$done }
 for (sp in s1_specs) {
   for (g in sp$grid) {
+    if (paste(sp$pert, g) %in% s1_done) next
     n_rep <- if (g == 0) 1L else S1_REP
     for (rp in seq_len(n_rep)) {
       d <- copy(s1_dt)
@@ -433,6 +439,9 @@ for (sp in s1_specs) {
       }
     }
     cat(sprintf("    %s grid %.3f done\n", sp$pert, g))
+    s1_done <- c(s1_done, paste(sp$pert, g))
+    ckpt_save("stress_s1", s1_cfg, list(s1_draws = s1_draws, s1_fail = s1_fail, done = s1_done),
+              sprintf("%s grid %g", sp$pert, g))
   }
 }
 rm(s1_dt)
@@ -588,8 +597,15 @@ r6_draws <- data.table(process = character(), delta = numeric(), rep = integer()
 r6_fail <- data.table(process = character(), delta = numeric(), rep = integer(), statistic = character())
 
 set.seed(123)
+# Checkpoint (N9): one save per completed grid point; resume skips completed ones
+r6_cfg <- list(code = code_md5_of("03_stress_test.R"), rep = as.integer(R6_REP), seed = 123L, procs = sapply(r6_specs, function(x) x$proc),
+               grids = lapply(r6_specs, function(x) x$grid), n = nrow(r6_dt))
+r6_done <- character(0)
+r6_ck <- ckpt_load("stress_r6", r6_cfg)
+if (!is.null(r6_ck)) { r6_draws <- r6_ck$r6_draws; r6_fail <- r6_ck$r6_fail; r6_done <- r6_ck$done }
 for (sp in r6_specs) {
   for (delta in sp$grid) {
+    if (paste(sp$proc, delta) %in% r6_done) next
     n_rep <- if (delta == 0) 1L else R6_REP
     for (rp in seq_len(n_rep)) {
       d <- copy(r6_dt)
@@ -649,6 +665,9 @@ for (sp in r6_specs) {
       }
     }
     cat(sprintf("    %s delta %.2f done\n", sp$proc, delta))
+    r6_done <- c(r6_done, paste(sp$proc, delta))
+    ckpt_save("stress_r6", r6_cfg, list(r6_draws = r6_draws, r6_fail = r6_fail, done = r6_done),
+              sprintf("%s delta %g", sp$proc, delta))
   }
 }
 rm(r6_dt)

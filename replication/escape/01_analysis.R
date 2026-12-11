@@ -219,7 +219,15 @@ rw_munis <- unique(rw_base$code_muni)
 t_star <- matrix(NA_real_, nrow = N_RW, ncol = nrow(fam_key), dimnames = list(NULL, fam_key$model))
 rw_fail_msgs <- character(0)
 set.seed(123)
+# Checkpoint (N9): resume after the last saved block of CKPT_EVERY draws
+rw_cfg <- list(code = code_md5_of("01_analysis.R"), B = as.integer(N_RW), seed = 123L, models = fam_key$model, n = nrow(rw_base))
+rw_b_done <- 0L
+rw_ck <- ckpt_load("rw_primary_family", rw_cfg)
+if (!is.null(rw_ck)) {
+  t_star <- rw_ck$t_star; rw_fail_msgs <- rw_ck$rw_fail_msgs; rw_b_done <- rw_ck$b_done
+}
 for (b in seq_len(N_RW)) {
+  if (b <= rw_b_done) next
   tryCatch({
     boot_key <- data.table(code_muni = sample(rw_munis, replace = TRUE))
     boot_key[, boot_id := .I]
@@ -236,6 +244,10 @@ for (b in seq_len(N_RW)) {
     rw_fail_msgs <<- c(rw_fail_msgs, conditionMessage(e))
   })
   if (b %% 250 == 0) cat(sprintf("    RW draw %d / %d\n", b, N_RW))
+  if (b %% CKPT_EVERY == 0 || b == N_RW) {
+    ckpt_save("rw_primary_family", rw_cfg, list(t_star = t_star, rw_fail_msgs = rw_fail_msgs, b_done = b),
+              sprintf("draw %d / %d", b, N_RW))
+  }
 }
 rw_valid <- stats::complete.cases(t_star)
 n_rw_valid <- sum(rw_valid)
@@ -291,12 +303,15 @@ for (i in seq_along(count_dvs)) {
   munis <- unique(merged_esc$code_muni)
   boot_fail_msgs <- character(0)
   boot_fail_msgs_p <- character(0)
+  # Only the columns the CF fits use are copied into each draw (N9)
+  cf_cols <- c("code_muni", "yq", "vpd_max_q", "escaped_area_km2", dv_c)
+  cf_base <- merged_esc[, ..cf_cols]
 
   for (b in seq_len(N_BOOT)) {
     boot_munis <- sample(munis, replace = TRUE)
     # Proper cluster bootstrap: duplicate rows for multiply-drawn munis
     boot_key <- data.table(code_muni = boot_munis, boot_id = seq_along(boot_munis))
-    boot_dt <- merged_esc[boot_key, on = "code_muni", allow.cartesian = TRUE]
+    boot_dt <- cf_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
     tryCatch({
       fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
                     data = boot_dt)
@@ -548,12 +563,24 @@ for (i in seq_along(count_dvs)) {
   bmat_s <- matrix(NA_real_, nrow = N_BOOT_STATE, ncol = 2,
                    dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
   boot_fail_msgs_s <- character(0)
+  # Only the columns the CF fits use are copied into each draw (N9)
+  d2_cols <- c("state_code", "code_muni", "yq", "vpd_max_q", "escaped_area_km2", dv_c)
+  d2_base <- merged_esc[, ..d2_cols]
+  # Checkpoint (N9): resume after the last saved block of CKPT_EVERY draws
+  d2_cfg <- list(code = code_md5_of("01_analysis.R"), B = as.integer(N_BOOT_STATE), seed = 123L, dv = dv_c, states = boot_states, n = nrow(d2_base))
+  d2_b_done <- 0L
+  d2_ck <- ckpt_load(paste0("d2_state_bootstrap_", label), d2_cfg)
+  if (!is.null(d2_ck)) {
+    bmat_s <- d2_ck$bmat_s; boot_fail_msgs_s <- d2_ck$boot_fail_msgs_s
+    d2_failed_draws <- d2_ck$d2_failed_draws; d2_b_done <- d2_ck$b_done
+  }
 
   for (b in seq_len(N_BOOT_STATE)) {
+    if (b <= d2_b_done) next
     draw_states <- sample(boot_states, replace = TRUE)
     tryCatch({
       boot_key <- data.table(state_code = draw_states, boot_id = seq_along(draw_states))
-      boot_dt <- merged_esc[boot_key, on = "state_code", allow.cartesian = TRUE]
+      boot_dt <- d2_base[boot_key, on = "state_code", allow.cartesian = TRUE]
 
       fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
       res_b <- residuals(fs_b, na.rm = FALSE)
@@ -573,6 +600,11 @@ for (i in seq_along(count_dvs)) {
     })
     if (b %% 25 == 0) gc()
     if (b %% 250 == 0) cat(sprintf("    state-block iteration %d\n", b))
+    if (b %% CKPT_EVERY == 0 || b == N_BOOT_STATE) {
+      ckpt_save(paste0("d2_state_bootstrap_", label), d2_cfg,
+                list(bmat_s = bmat_s, boot_fail_msgs_s = boot_fail_msgs_s, d2_failed_draws = d2_failed_draws, b_done = b),
+                sprintf("%s draw %d / %d", label, b, N_BOOT_STATE))
+    }
   }
 
   n_valid_s <- sum(!is.na(bmat_s[, "escaped_area_km2"]))

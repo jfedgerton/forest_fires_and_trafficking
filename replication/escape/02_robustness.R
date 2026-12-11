@@ -272,7 +272,16 @@ perm_nobs <- rep(NA_integer_, N_PERM)
 perm_fail_msgs <- character(0)
 
 set.seed(123)
+# Checkpoint (N9): resume after the last saved block of CKPT_EVERY draws
+pc_cfg <- list(code = code_md5_of("02_robustness.R"), B = as.integer(N_PERM), seed = 123L, dvs = perm_dvs, years = perm_years, n = nrow(merged_esc))
+pc_b_done <- 0L
+pc_ck <- ckpt_load("pc_permutation", pc_cfg)
+if (!is.null(pc_ck)) {
+  perm_t_rf <- pc_ck$perm_t_rf; perm_nobs <- pc_ck$perm_nobs; perm_fail_msgs <- pc_ck$perm_fail_msgs
+  pc_b_done <- pc_ck$b_done
+}
 for (b in seq_len(N_PERM)) {
+  if (b <= pc_b_done) next
   # One year permutation, common to all states
   perm_map <- data.table(year = perm_years, src_year = sample(perm_years))
   merged_esc[, src_year := NA_integer_]
@@ -289,6 +298,11 @@ for (b in seq_len(N_PERM)) {
     perm_fail_msgs <<- c(perm_fail_msgs, conditionMessage(e))
   })
   if (b %% 250 == 0) cat(sprintf("    permutation %d / %d\n", b, N_PERM))
+  if (b %% CKPT_EVERY == 0 || b == N_PERM) {
+    ckpt_save("pc_permutation", pc_cfg,
+              list(perm_t_rf = perm_t_rf, perm_nobs = perm_nobs, perm_fail_msgs = perm_fail_msgs, b_done = b),
+              sprintf("draw %d / %d", b, N_PERM))
+  }
 }
 merged_esc[, c("src_year", "vpd_perm") := NULL]
 cat(sprintf("  P-c nobs per draw: min %s, median %s, max %s (sample rows %d)\n",
