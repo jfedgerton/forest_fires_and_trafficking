@@ -101,9 +101,10 @@ cat("  Contained placebo done.\n")
 # =============================================================================
 cat("\n--- CHECK 4: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")
 
-# Compute municipality-level uncovered share (across all quarters)
+# Compute municipality-level uncovered share of fire area (across all quarters):
+# ratio of sums, sum(uncovered) / sum(total), so large-fire quarters weigh more (C-012)
 muni_uncovered <- merged_esc[total_fire_area_km2 > 0,
-                              .(uncov_share = mean(uncovered_area_km2 / total_fire_area_km2, na.rm = TRUE)),
+                              .(uncov_share = sum(uncovered_area_km2) / sum(total_fire_area_km2)),
                               by = code_muni]
 
 # Thresholds: drop munis where >50% and >25% of fire area is uncovered
