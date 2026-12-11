@@ -1,0 +1,81 @@
+# C-004: AR confidence sets must not be reported as bounded [min, max] of a
+# finite grid. Requirements: wider grid; unbounded / grid-edge / disjoint /
+# empty sets flagged; full (grid, p) saved.
+# Evaluates CHECK 7 of 02_robustness.R on hand-built data.
+args_all <- commandArgs(trailingOnly = FALSE)
+test_dir <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args_all, value = TRUE))))
+source(file.path(test_dir, "helper_synth.R"))
+cat("test_C004\n")
+f02 <- file.path(ESC_DIR, "02_robustness.R")
+
+make_ar_data <- function(pi_fs, seed = 123) {
+  set.seed(seed)
+  d <- CJ(code_muni = 1:90, t = 1:52)
+  d[, yq := paste0("Q", t)]
+  d[, vpd_max_q := rnorm(.N)]
+  d[, escaped_area_km2 := pi_fs * vpd_max_q + rnorm(.N)]
+  if (pi_fs >= 0.5) {
+    d[, tf_count := 0.5 * escaped_area_km2 + rnorm(.N)]   # valid strong IV
+  } else {
+    d[, tf_count := 0.5 * vpd_max_q + rnorm(.N)]          # weak FS, strong RF
+  }
+  d[, ue_count := tf_count + rnorm(.N)]
+  d[, tf_binary := as.integer(tf_count > 0)]
+  d[, ue_binary := as.integer(ue_count > 0)]
+  d
+}
+run_ar <- function(d) {
+  env <- new.env()
+  env$merged_esc <- copy(d)
+  env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
+  env$OUT_DIR <- new_base("c004")
+  am <- list()
+  for (lab in c("tf", "ue")) {
+    am[[paste0("iv_count_", lab)]] <- feols(as.formula(paste0(lab, "_count ~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+                                            data = d, cluster = ~code_muni + yq)
+    am[[paste0("iv_binary_", lab)]] <- feols(as.formula(paste0(lab, "_binary ~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+                                             data = d, cluster = ~code_muni + yq)
+  }
+  env$all_models <- am
+  out <- capture.output(eval_block(f02, "^# CHECK 7: ANDERSON-RUBIN", "^# CHECK 8:", env))
+  list(ar = env$ar_results, out = out, out_dir = env$OUT_DIR)
+}
+
+# (a) Strong valid instrument: bounded, interior, grid saved
+r <- run_ar(make_ar_data(1.0))
+a <- r$ar$ar_count_tf
+check(!is.null(a$shape) && a$shape == "bounded", sprintf("(a) strong IV: shape 'bounded' (got '%s')", if (is.null(a$shape)) "NULL" else a$shape))
+check(!is.null(a$grid) && length(a$grid) == length(a$pvals) && length(a$grid) >= 801,
+      "(a) full grid and p-values saved (>= 801 points)")
+check(!is.null(a$grid) && a$ci_low > min(a$grid) && a$ci_high < max(a$grid), "(a) CI strictly inside the grid")
+check(!is.null(a$grid) && (max(a$grid) - min(a$grid)) >= 40 * abs(a$point) * 0.999,
+      "(a) grid half-width >= 20 |beta_hat| (wider than the old 5 |beta_hat|)")
+check(all(c("ar_count_tf", "ar_binary_tf", "ar_count_ue", "ar_binary_ue") %in% names(r$ar)),
+      "(a) all four AR sets stored")
+
+# (b) Weak first stage, strong reduced form: two rays (disjoint, unbounded)
+d <- make_ar_data(0.002)
+r <- run_ar(d)
+a <- r$ar$ar_count_tf
+check(!is.null(a$shape) && grepl("unbounded", a$shape), sprintf("(b) shape flags unbounded (got '%s')", if (is.null(a$shape)) "NULL" else a$shape))
+check(!is.null(a$shape) && grepl("disjoint", a$shape) && isTRUE(a$n_components == 2),
+      "(b) shape flags disjoint, 2 components")
+check(isTRUE(a$ci_low == -Inf) && isTRUE(a$ci_high == Inf), "(b) reported limits are -Inf / Inf, not grid endpoints")
+# Independent: the hull contains 0, but beta0 = 0 (the reduced form) is rejected by
+# a plain lm() dummy-variable test, so the accepted set cannot be one interval.
+dd <- as.data.frame(d); dd$fm <- factor(dd$code_muni); dd$fq <- factor(dd$yq)
+p0 <- summary(lm(tf_count ~ vpd_max_q + fm + fq, data = dd))$coefficients["vpd_max_q", 4]
+check(p0 < 1e-10, sprintf("(b) independent lm test rejects beta0 = 0 (p = %.2e) -> set is non-convex", p0))
+check(any(grepl("unbounded", r$out)), "(b) log reports unbounded")
+
+# (c) 04 renders infinite limits and the shape (TABLE 12 block)
+env4 <- new.env()
+env4$OUT_DIR <- r$out_dir
+env4$tab_dir <- file.path(r$out_dir, "tables"); dir.create(env4$tab_dir, showWarnings = FALSE)
+env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
+try(eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 12: ANDERSON-RUBIN", "^# TABLE 13:", env4))
+tf4 <- file.path(env4$tab_dir, "tab_ar_ci.tex")
+tl <- if (file.exists(tf4)) readLines(tf4) else character(0)
+check(any(grepl("$-\\infty$", tl, fixed = TRUE)) && any(grepl("disjoint", tl, fixed = TRUE)),
+      "(c) AR table prints -infinity and the disjoint flag")
+finish("test_C004")

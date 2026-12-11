@@ -393,9 +393,9 @@ if (file.exists(ar_file)) {
     "\\begin{threeparttable}",
     "\\caption{Anderson--Rubin Confidence Sets}",
     "\\label{tab:ar_ci}",
-    "\\begin{tabular}{lccc}",
+    "\\begin{tabular}{lcccl}",
     "\\toprule",
-    "Specification & 2SLS Point Est. & AR 95\\% CI Low & AR 95\\% CI High \\\\",
+    "Specification & 2SLS Point Est. & AR 95\\% CI Low & AR 95\\% CI High & Set shape \\\\",
     "\\midrule"
   )
 
@@ -403,9 +403,12 @@ if (file.exists(ar_file)) {
     ar <- ar_results[[nm]]
     label_clean <- gsub("_", " ", nm)
     label_clean <- tools::toTitleCase(label_clean)
+    if (is.null(ar$shape)) stop("ar_confidence_sets.rds lacks set-shape flags; rerun 02_robustness.R")
+    lo_str <- if (is.na(ar$ci_low)) "--" else if (is.infinite(ar$ci_low)) "$-\\infty$" else sprintf("%.6f", ar$ci_low)
+    hi_str <- if (is.na(ar$ci_high)) "--" else if (is.infinite(ar$ci_high)) "$\\infty$" else sprintf("%.6f", ar$ci_high)
     tex_lines <- c(tex_lines, sprintf(
-      "%s & %.6f & %.6f & %.6f \\\\",
-      label_clean, ar$point, ar$ci_low, ar$ci_high))
+      "%s & %.6f & %s & %s & %s \\\\",
+      label_clean, ar$point, lo_str, hi_str, ar$shape))
   }
 
   tex_lines <- c(tex_lines,
@@ -414,7 +417,10 @@ if (file.exists(ar_file)) {
     "\\begin{tablenotes}[flushleft]",
     "\\small",
     "\\item \\textit{Notes:} Anderson--Rubin confidence sets invert the AR test",
-    "over a grid of 200 values centered on the 2SLS point estimate.",
+    "over a grid of 801 values spanning the 2SLS point estimate $\\pm 20|\\hat\\beta|$.",
+    "Low/High are the outermost accepted grid values; unbounded sets show $\\pm\\infty$",
+    "(first-stage test does not reject at 5\\%, the AR limit as $|\\beta_0| \\to \\infty$).",
+    "Disjoint sets: accepted values form several intervals inside these limits.",
     "Robust to weak instruments. Municipality and year-quarter fixed effects included.",
     "\\end{tablenotes}",
     "\\end{threeparttable}",
