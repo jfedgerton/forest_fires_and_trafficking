@@ -630,6 +630,51 @@ for (lab in c("tf", "ue")) {
   if (nrow(loo_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 }
 
+# =============================================================================
+# CHECK 9: STATE x YEAR-QUARTER FE (appendix / diagnostic only, not headline) (C-103)
+# =============================================================================
+# Reduced form and IV with municipality + state^year-quarter FE, against the
+# baseline municipality + year-quarter FE. Absorbs state-level seasonality in
+# VPD. Appendix check only.
+cat("\n--- CHECK 9: STATE x YEAR-QUARTER FE (appendix only) ---\n")
+
+for (i in seq_along(count_dvs)) {
+  label <- sub("_count", "", count_dvs[i])
+  for (form in c("count", "binary")) {
+    dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+    # Baseline reduced form (municipality + year-quarter FE)
+    robust_models[[paste0("ufyq_rf_base_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  RF base error:", e$message, "\n"); NULL })
+
+    # Reduced form, municipality + state^year-quarter FE
+    robust_models[[paste0("ufyq_rf_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + state_code^yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  RF uf^yq error:", e$message, "\n"); NULL })
+
+    # IV (escaped area instrumented by VPD), municipality + state^year-quarter FE;
+    # the baseline IV is iv_<form>_<label> in all_models (01)
+    robust_models[[paste0("ufyq_iv_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | escaped_area_km2 ~ vpd_max_q")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  IV uf^yq error:", e$message, "\n"); NULL })
+  }
+}
+ufyq_print <- robust_models[grep("^ufyq_", names(robust_models))]
+ufyq_print <- ufyq_print[!sapply(ufyq_print, is.null)]
+if (length(ufyq_print) > 0) {
+  cat("  State x year-quarter FE (appendix):\n")
+  print(etable(ufyq_print, se.below = TRUE))
+}
+if (length(ufyq_print) < 3L * 2L * length(count_dvs)) {
+  cat(sprintf("  WARNING: %d of %d uf^yq models failed (see errors above)\n",
+              3L * 2L * length(count_dvs) - length(ufyq_print), 3L * 2L * length(count_dvs)))
+}
+cat("  uf^yq FE check done.\n")
+
 # Save robust models, stamped with the input-data fingerprint (C-014)
 attr(robust_models, "data_md5") <- DATA_MD5
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))
