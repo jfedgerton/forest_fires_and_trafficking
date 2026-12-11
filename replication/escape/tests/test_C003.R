@@ -10,7 +10,7 @@ cat("test_C003\n")
 
 # (1) Clean data: valid count saved as attributes and printed in tab_cf_poisson.tex
 base <- new_base("c003a"); write_synth(base, make_synth())
-r <- run_master(base, "analysis", save = c("all_models"))
+r <- run_master(base, "analysis", save = c("all_models", "DATA_MD5"))
 check(r$status == 0, "(1) analysis runs")
 bf <- file.path(base, "replication/escape/output/cf_bootstrap_results.rds")
 cb <- if (file.exists(bf)) readRDS(bf) else NULL
@@ -28,7 +28,8 @@ env1$OUT_DIR <- file.path(base, "replication/escape/output")
 env1$tab_dir <- file.path(env1$OUT_DIR, "tables"); dir.create(env1$tab_dir, showWarnings = FALSE)
 env1$N_BOOT <- 500L
 env1$all_models <- r$objs$all_models
-r_ok_models <- r$objs$all_models
+env1$DATA_MD5 <- r$objs$DATA_MD5; prep_01_env(env1)
+r_ok_models <- r$objs$all_models; r_ok_md5 <- r$objs$DATA_MD5
 env1$write_tex <- function(et, filename) writeLines(et, file.path(env1$tab_dir, filename))
 try(eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 5: CF IV-POISSON", "^# TABLE 6: HORSE RACE", env1))
 tex <- file.path(env1$tab_dir, "tab_cf_poisson.tex")
@@ -93,7 +94,7 @@ f03 <- file.path(ESC_DIR, "03_stress_test.R")
 env <- new.env()
 env$OUT_DIR <- new_base("c003d")
 env$error_grid <- c(0, 0.25, 0.5, 1, 2)
-env$STRESS_REP <- 2L
+env$STRESS_REP <- 2L; prep_01_env(env); env$stress_failed <- character(0)
 ok_res <- data.frame(error_sd = rep(env$error_grid, each = 2), p.value = 0.01)
 env$stress_results <- list(treat_a = list(ok = TRUE, results = ok_res), treat_b = list(ok = FALSE, results = ok_res))
 env$tipping_points <- function(s, ...) {
@@ -113,6 +114,7 @@ env5 <- new.env()
 env5$OUT_DIR <- env1$OUT_DIR; env5$tab_dir <- env1$tab_dir; env5$N_BOOT <- 500L
 env5$all_models <- r_ok_models[setdiff(names(r_ok_models), "cf_poisson_tf")]
 env5$write_tex <- env1$write_tex
+env5$DATA_MD5 <- r_ok_md5
 if (exists("prep_04_env")) prep_04_env(env5)
 res5 <- tryCatch({ eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 5: CF IV-POISSON", "^# TABLE 6: HORSE RACE", env5); "no error" },
                  error = function(e) conditionMessage(e))
@@ -130,6 +132,7 @@ env6$stress_test <- function(..., assumptions) {
   if (grepl("PPML", assumptions) && grepl("tf_count", assumptions)) stop("mock stress_test failure")
   list(ok = TRUE, results = data.frame(error_sd = rep(c(0, 0.25, 0.5, 1, 2), each = 2), p.value = 0.01))
 }
+prep_01_env(env6)
 env6$tipping_points <- function(s, ...) data.frame(parameter = "error_sd", tipping_value = 0.5, .scenario = 3L, probability = 0.6, n = 2L)
 res6 <- tryCatch({ capture.output(eval_block(f03, "^# Error SD grid", "Tipping-point summary saved", env6)); "no error" },
                  error = function(e) conditionMessage(e))

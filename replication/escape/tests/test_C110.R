@@ -26,7 +26,7 @@ run_e <- function(me) {
   env$merged_esc <- copy(me)
   env$count_dvs <- r$objs$count_dvs; env$binary_dvs <- r$objs$binary_dvs
   env$all_models <- list()
-  env$OUT_DIR <- new_base("c110out")
+  env$OUT_DIR <- new_base("c110out"); prep_01_env(env)
   invisible(capture.output(eval_block(f01, "^# PART E: HORSE RACE", "^# PART F:", env)))
   env
 }
@@ -57,6 +57,7 @@ env4 <- new.env(); env4$OUT_DIR <- env$OUT_DIR
 env4$tab_dir <- file.path(env4$OUT_DIR, "tables"); dir.create(env4$tab_dir)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
 env4$all_models <- am
+prep_04_env(env4)
 eval_block(f04, "^# TABLE 6: HORSE RACE", "^# TABLE 7:", env4)
 tl <- readLines(file.path(env4$tab_dir, "tab_horse_race.tex"))
 check(any(grepl("Associational", tl)) && any(grepl("Wald", tl)) && any(grepl(sprintf("%.4f", w[model == "hr_count_tf", p_value]), tl, fixed = TRUE)),

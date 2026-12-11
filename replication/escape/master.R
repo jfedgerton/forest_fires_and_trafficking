@@ -116,6 +116,37 @@ ckpt_save <- function(name, config, state, progress) {
   file.rename(tmp, p)
   invisible(TRUE)
 }
+# Provenance stamps (C-014): every output file gets a sidecar <file>.md5stamp
+# with the input-data fingerprint (DATA_MD5), the git HEAD of the code and the
+# file's own md5. 04 checks the stamp of every file it reads and stops if the
+# stamp is missing, from other data, or the file changed after stamping; a
+# different git HEAD is only a warning (code may have moved on after 01-03 ran).
+stamp_output <- function(path) {
+  if (!file.exists(path)) stop(sprintf("stamp_output: %s does not exist", path))
+  writeLines(c(paste0("data_md5: ", DATA_MD5),
+               paste0("git_head: ", get0("GIT_HEAD", ifnotfound = "unknown")),
+               paste0("file_md5: ", unname(tools::md5sum(path)))),
+             paste0(path, ".md5stamp"))
+  invisible(TRUE)
+}
+check_stamp <- function(path) {
+  sp <- paste0(path, ".md5stamp")
+  if (!file.exists(sp)) stop(sprintf("%s has no provenance stamp (%s missing); rerun the stage that writes it", basename(path), basename(sp)))
+  st <- readLines(sp)
+  val <- function(key) { v <- sub(paste0("^", key, ": "), "", st[startsWith(st, paste0(key, ": "))]); if (length(v) == 1) v else NA_character_ }
+  if (!identical(val("data_md5"), DATA_MD5)) {
+    stop(sprintf("%s provenance mismatch: built from data '%s', current data '%s'; rerun the stage that writes it",
+                 basename(path), val("data_md5"), DATA_MD5))
+  }
+  if (!identical(val("file_md5"), unname(tools::md5sum(path)))) {
+    stop(sprintf("%s provenance mismatch: file changed after it was stamped; rerun the stage that writes it", basename(path)))
+  }
+  head_now <- get0("GIT_HEAD", ifnotfound = "unknown")
+  if (!identical(val("git_head"), head_now)) {
+    cat(sprintf("  WARNING: %s was built at git HEAD %s; current HEAD %s\n", basename(path), val("git_head"), head_now))
+  }
+  invisible(TRUE)
+}
 # end provenance and checkpoints
 cat(sprintf("Escape: %d rows, %d cols\n", nrow(escape), ncol(escape)))
 
@@ -358,6 +389,17 @@ if (!is.null(ofile)) {
   stop("Cannot determine master.R location: run with Rscript master.R or source('master.R').")
 }
 cat(sprintf("Script dir: %s\n", script_dir))
+# Code version for provenance stamps (C-014); "-dirty" if replication/escape has uncommitted changes
+GIT_HEAD <- tryCatch(system2("git", c("-C", shQuote(script_dir), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE),
+                     error = function(e) character(0), warning = function(w) character(0))
+if (length(GIT_HEAD) != 1) {
+  GIT_HEAD <- "unknown"
+} else {
+  dirty <- tryCatch(system2("git", c("-C", shQuote(script_dir), "status", "--porcelain", "--", "."), stdout = TRUE, stderr = FALSE),
+                    error = function(e) character(0), warning = function(w) character(0))
+  if (length(dirty) > 0) GIT_HEAD <- paste0(GIT_HEAD, "-dirty")
+}
+cat(sprintf("Git HEAD: %s\n", GIT_HEAD))
 
 run_script <- function(script_name) {
   path <- file.path(script_dir, script_name)

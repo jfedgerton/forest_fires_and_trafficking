@@ -28,7 +28,7 @@ run_ar <- function(d) {
   env <- new.env()
   env$merged_esc <- copy(d)
   env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
-  env$OUT_DIR <- new_base("c004")
+  env$OUT_DIR <- new_base("c004"); prep_01_env(env)
   am <- list()
   for (lab in c("tf", "ue")) {
     am[[paste0("iv_count_", lab)]] <- feols(as.formula(paste0(lab, "_count ~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
@@ -118,6 +118,7 @@ env4 <- new.env()
 env4$OUT_DIR <- r$out_dir
 env4$tab_dir <- file.path(r$out_dir, "tables"); dir.create(env4$tab_dir, showWarnings = FALSE)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
+prep_04_env(env4)
 try(eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 12: ANDERSON-RUBIN", "^# TABLE 13:", env4))
 tf4 <- file.path(env4$tab_dir, "tab_ar_ci.tex")
 tl <- if (file.exists(tf4)) readLines(tf4) else character(0)

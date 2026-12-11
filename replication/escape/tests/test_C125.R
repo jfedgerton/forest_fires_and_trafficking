@@ -34,6 +34,7 @@ od <- new_base("c125"); fwrite(loo, file.path(od, "leave_one_out_state.csv"))
 env4 <- new.env(); env4$OUT_DIR <- od
 env4$tab_dir <- file.path(od, "tables"); dir.create(env4$tab_dir)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
+prep_04_env(env4)
 eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 13:", "^# TABLE 14:", env4)
 tl <- readLines(file.path(env4$tab_dir, "tab_loo_state.tex"))
 check(any(grepl("Panel B: UE", tl, fixed = TRUE)) && any(grepl("0.2200", tl, fixed = TRUE)),

@@ -14,6 +14,7 @@ library(fixest)
 # Load saved objects if not in environment
 # Provenance: reloaded model files must come from the current input data (C-014)
 if (!exists("all_models")) {
+  check_stamp(file.path(OUT_DIR, "all_models.rds"))
   all_models <- readRDS(file.path(OUT_DIR, "all_models.rds"))
   if (!identical(attr(all_models, "data_md5"), DATA_MD5)) {
     stop(sprintf("all_models.rds provenance mismatch: built from '%s', current data '%s'. Rerun 01_analysis.R",
@@ -23,6 +24,7 @@ if (!exists("all_models")) {
 if (!exists("robust_models")) {
   rp <- file.path(OUT_DIR, "robust_models.rds")
   if (file.exists(rp)) {
+    check_stamp(rp)
     robust_models <- readRDS(rp)
     if (!identical(attr(robust_models, "data_md5"), DATA_MD5)) {
       stop(sprintf("robust_models.rds provenance mismatch: built from '%s', current data '%s'. Rerun 02_robustness.R",
@@ -52,6 +54,7 @@ cat("--- TABLE 1: DESCRIPTIVE STATISTICS ---\n")
 # Descriptive stats are saved as CSV by 01_analysis.R
 desc_file <- file.path(OUT_DIR, "descriptive_stats.csv")
 if (file.exists(desc_file)) {
+  check_stamp(desc_file)
   desc_raw <- fread(desc_file)
   # Transpose: rows = stats (mean, sd, min, max), cols = variables
   desc_vars <- setdiff(names(desc_raw), "stat")
@@ -200,6 +203,7 @@ cat("\n--- TABLE 4B: PROVISIONAL PRIMARY FAMILY (RF + total-fire IV), Romano-Wol
 
 rw_file <- file.path(OUT_DIR, "rw_primary_family.csv")
 if (!file.exists(rw_file)) stop("rw_primary_family.csv not found; rerun 01_analysis.R")
+check_stamp(rw_file)
 rw_tab <- fread(rw_file)
 tex_lines <- c(
   "\\begin{table}[htbp]",
@@ -240,9 +244,11 @@ cat("\n--- TABLE 5: CF IV-POISSON ---\n")
 cf_file <- file.path(OUT_DIR, "cf_bootstrap_results.rds")
 cf_state_file <- file.path(OUT_DIR, "cf_bootstrap_state_results.rds")
 if (file.exists(cf_file)) {
+  check_stamp(cf_file)
   cf_boot <- readRDS(cf_file)
   # State-block bootstrap (robustness, C-113); required alongside the headline
   if (!file.exists(cf_state_file)) stop("cf_bootstrap_state_results.rds not found; rerun 01_analysis.R")
+  check_stamp(cf_state_file)
   cf_boot_state <- readRDS(cf_state_file)
 
   # Valid (not requested) replications, saved by 01_analysis.R (C-003)
@@ -356,6 +362,7 @@ if (length(hr_mods) > 0) {
   # Wald p-values (H0: beta_escaped = beta_contained) from 01_analysis.R (C-110)
   wald_file <- file.path(OUT_DIR, "hr_wald_tests.csv")
   if (!file.exists(wald_file)) stop("hr_wald_tests.csv not found; rerun 01_analysis.R")
+  check_stamp(wald_file)
   hr_wald_tab <- fread(wald_file)
   wald_p <- character(0)
   for (nm in names(hr_mods)) {
@@ -448,6 +455,7 @@ if (length(timing_mods) > 0) {
 
 perm_file <- file.path(OUT_DIR, "placebo_permutation.csv")
 if (file.exists(perm_file)) {
+  check_stamp(perm_file)
   perm <- fread(perm_file)
   tex_lines <- c(
     "\\begin{table}[htbp]",
@@ -684,6 +692,7 @@ cat("\n--- TABLE 12: ANDERSON-RUBIN CONFIDENCE SETS ---\n")
 
 ar_file <- file.path(OUT_DIR, "ar_confidence_sets.rds")
 if (file.exists(ar_file)) {
+  check_stamp(ar_file)
   ar_results <- readRDS(ar_file)
 
   tex_lines <- c(
@@ -738,6 +747,7 @@ cat("\n--- TABLE 13: LEAVE-ONE-OUT BY STATE ---\n")
 
 loo_file <- file.path(OUT_DIR, "leave_one_out_state.csv")
 if (file.exists(loo_file)) {
+  check_stamp(loo_file)
   loo <- fread(loo_file)
 
   tex_lines <- c(
@@ -795,6 +805,7 @@ cat("\n--- TABLE 14: STRESS TEST TIPPING POINTS ---\n")
 
 tp_file <- file.path(OUT_DIR, "stress_tipping_summary.csv")
 if (file.exists(tp_file)) {
+  check_stamp(tp_file)
   tp <- fread(tp_file)
 
   tex_lines <- c(
@@ -849,6 +860,7 @@ ns_flag <- function(sig) if (isTRUE(sig)) "" else " (baseline n.s.)"
 s1_file <- file.path(OUT_DIR, "stress_s1_tipping.csv")
 s1s_file <- file.path(OUT_DIR, "stress_s1_summary.csv")
 if (file.exists(s1_file)) {
+  check_stamp(s1_file)
   s1t <- fread(s1_file)
   if (!("baseline_sig" %in% names(s1t))) stop("stress_s1_tipping.csv lacks baseline_sig; rerun 03_stress_test.R")
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
@@ -869,6 +881,7 @@ if (file.exists(s1_file)) {
     "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
   write_tex(tex_lines, "tab_stress_s1.tex")
   if (!file.exists(s1s_file)) stop("stress_s1_summary.csv not found; rerun 03_stress_test.R")
+  check_stamp(s1s_file)
   s1s <- fread(s1s_file)[grid_value > 0]
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
                  "\\caption{S1: Mean Estimate Relative to Baseline and Share Not Significant}",
@@ -898,6 +911,7 @@ r6_note <- c("P2: positive rescue quarters deleted with probability $\\delta F$,
              "horse-race Wald test is perturbed (not run if the coverage file is absent).",
              "P3 (enforcement-capacity under-reporting) dropped: no municipality centroids.")
 if (file.exists(r6_file)) {
+  check_stamp(r6_file)
   r6t <- fread(r6_file)
   if (!("baseline_sig" %in% names(r6t))) stop("stress_r6_tipping.csv lacks baseline_sig; rerun 03_stress_test.R")
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
@@ -916,6 +930,7 @@ if (file.exists(r6_file)) {
     "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
   write_tex(tex_lines, "tab_stress_r6.tex")
   if (!file.exists(r6s_file)) stop("stress_r6_summary.csv not found; rerun 03_stress_test.R")
+  check_stamp(r6s_file)
   r6s <- fread(r6s_file)[delta > 0]
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
                  "\\caption{R6: Mean Estimate Relative to Baseline and Significance Shares}",

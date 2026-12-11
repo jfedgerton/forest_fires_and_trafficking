@@ -7,7 +7,7 @@ source(file.path(test_dir, "helper_synth.R"))
 cat("test_G007\n")
 
 env <- new.env()
-env$OUT_DIR <- new_base("g007")
+env$OUT_DIR <- new_base("g007"); prep_01_env(env); env$stress_failed <- character(0)
 env$error_grid <- c(0, 0.25, 0.5, 1, 2)
 env$STRESS_REP <- 4L
 # s$results: one row per (grid point, replication) with error_sd and p.value
@@ -39,7 +39,7 @@ check(any(grepl("outcome_none.*not found in \\[0, 2\\]", out)), "03 log prints '
 # (round 2) All fits failed at one grid point: NA tipping from that cannot be
 # "not found"; 03 must stop (counting non-NA p.value in s$results per grid point).
 env_z <- new.env()
-env_z$OUT_DIR <- new_base("g007z"); env_z$error_grid <- env$error_grid; env_z$STRESS_REP <- 4L
+env_z$OUT_DIR <- new_base("g007z"); env_z$error_grid <- env$error_grid; env_z$STRESS_REP <- 4L; prep_01_env(env_z); env_z$stress_failed <- character(0)
 env_z$tipping_points <- env$tipping_points
 env_z$stress_results <- list(outcome_allfail = list(v = NA_real_, results = mk_res(p_na_at = 2)))
 res_z <- tryCatch({ capture.output(eval_block(file.path(ESC_DIR, "03_stress_test.R"),
@@ -59,6 +59,7 @@ check(res_m != "no error", "(round 2) stress result without s$results -> stop()"
 env4 <- new.env(); env4$OUT_DIR <- env$OUT_DIR; env4$STRESS_REP <- 100L
 env4$tab_dir <- file.path(env$OUT_DIR, "tables"); dir.create(env4$tab_dir)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
+prep_04_env(env4)
 eval_block(file.path(ESC_DIR, "04_tables.R"), "^# TABLE 14:", "04_tables.R complete", env4)
 tl <- readLines(file.path(env4$tab_dir, "tab_stress_tipping.tex"))
 row_none <- tl[grepl("outcome none", tl, fixed = TRUE)]

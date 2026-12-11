@@ -262,6 +262,7 @@ tp_results <- list()
 # with 0 successful fits stops the run (results saved first); dropped fits
 # (requested STRESS_REP minus successful) are logged per grid point.
 saveRDS(stress_results, file.path(OUT_DIR, "stress_test_results.rds"))
+stamp_output(file.path(OUT_DIR, "stress_test_results.rds"))
 zero_fit <- character(0)
 for (nm in names(stress_results)) {
   s <- stress_results[[nm]]
@@ -312,13 +313,16 @@ if (length(tp_results) < n_stress_ok) {
 }
 if (length(stress_failed) > 0) {
   saveRDS(stress_failed, file.path(OUT_DIR, "stress_test_failures.rds"))
+  stamp_output(file.path(OUT_DIR, "stress_test_failures.rds"))
   stop(sprintf("stress_test() failed for %d call(s): %s",
                length(stress_failed), paste(sprintf("%s (%s)", names(stress_failed), stress_failed), collapse = "; ")))
 }
 
 # Save everything
 saveRDS(stress_results, file.path(OUT_DIR, "stress_test_results.rds"))
+stamp_output(file.path(OUT_DIR, "stress_test_results.rds"))
 saveRDS(tp_results, file.path(OUT_DIR, "stress_tipping_points.rds"))
+stamp_output(file.path(OUT_DIR, "stress_tipping_points.rds"))
 
 # Summary table
 tp_summary <- data.table(
@@ -339,6 +343,7 @@ for (nm in names(tp_results)) {
 }
 
 fwrite(tp_summary, file.path(OUT_DIR, "stress_tipping_summary.csv"))
+stamp_output(file.path(OUT_DIR, "stress_tipping_summary.csv"))
 cat("\nTipping-point summary saved.\n")
 
 # =============================================================================
@@ -447,6 +452,7 @@ for (sp in s1_specs) {
 rm(s1_dt)
 saveRDS(list(draws = s1_draws, failures = s1_fail, sd_within = sd_within, seed = 123L),
         file.path(OUT_DIR, "stress_s1_draws.rds"))
+stamp_output(file.path(OUT_DIR, "stress_s1_draws.rds"))
 
 # Summaries against each (perturbation, estimator, dv) baseline (grid value 0)
 s1_summary <- data.table(perturbation = character(), estimator = character(), dv = character(),
@@ -501,7 +507,9 @@ if (any(!s1_tipping$baseline_sig)) {
   cat("  NOTE: some baselines are not significant at .05; their 'not significant' tipping values are vacuous.\n")
 }
 fwrite(s1_summary, file.path(OUT_DIR, "stress_s1_summary.csv"))
+stamp_output(file.path(OUT_DIR, "stress_s1_summary.csv"))
 fwrite(s1_tipping, file.path(OUT_DIR, "stress_s1_tipping.csv"))
+stamp_output(file.path(OUT_DIR, "stress_s1_tipping.csv"))
 
 # =============================================================================
 # PART D: R6 - SYSTEMATIC MEASUREMENT-ERROR INJECTION (C-118; robustness plan R6)
@@ -672,6 +680,7 @@ for (sp in r6_specs) {
 }
 rm(r6_dt)
 saveRDS(list(draws = r6_draws, failures = r6_fail, seed = 123L), file.path(OUT_DIR, "stress_r6_draws.rds"))
+stamp_output(file.path(OUT_DIR, "stress_r6_draws.rds"))
 
 r6_summary <- data.table(process = character(), statistic = character(), dv = character(), delta = numeric(),
                          n_valid = integer(), n_rep = integer(), baseline_estimate = numeric(), baseline_p = numeric(),
@@ -728,9 +737,12 @@ if (any(!r6_tipping$baseline_sig)) {
   cat("  NOTE: some R6 baselines are not significant at .05; their 'CI covers 0' tipping values are vacuous.\n")
 }
 fwrite(r6_summary, file.path(OUT_DIR, "stress_r6_summary.csv"))
+stamp_output(file.path(OUT_DIR, "stress_r6_summary.csv"))
 fwrite(r6_tipping, file.path(OUT_DIR, "stress_r6_tipping.csv"))
+stamp_output(file.path(OUT_DIR, "stress_r6_tipping.csv"))
 if (!is.null(p1_problem)) {
   saveRDS(p1_problem, file.path(OUT_DIR, "stress_r6_p1_problem.rds"))
+  stamp_output(file.path(OUT_DIR, "stress_r6_p1_problem.rds"))
   stop(sprintf("R6: %s (P2 and P4 results saved)", p1_problem))
 }
 cat("  R6 done.\n")

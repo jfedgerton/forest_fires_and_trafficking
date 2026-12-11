@@ -31,7 +31,7 @@ new_env <- function(me) {
   env$merged_esc <- copy(me)
   env$count_dvs <- r$objs$count_dvs; env$binary_dvs <- r$objs$binary_dvs
   env$robust_models <- list()
-  env$OUT_DIR <- new_base("c102out")
+  env$OUT_DIR <- new_base("c102out"); prep_01_env(env)
   env$N_PERM <- 99L
   env
 }

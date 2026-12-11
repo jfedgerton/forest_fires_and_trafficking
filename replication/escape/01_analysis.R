@@ -276,9 +276,11 @@ rw_tab <- data.table(family = "provisional primary family (revisit after D3)",
 cat("  PROVISIONAL primary family (RF + total-fire IV; revisit after D3), Romano-Wolf adjusted p-values:\n")
 print(rw_tab)
 fwrite(rw_tab, file.path(OUT_DIR, "rw_primary_family.csv"))
+stamp_output(file.path(OUT_DIR, "rw_primary_family.csv"))
 saveRDS(list(t_star = t_star, t_obs = setNames(fam_t, fam_key$model), fail_messages = rw_fail_msgs,
              B = as.integer(N_RW), seed = 123L),
         file.path(OUT_DIR, "rw_primary_family_draws.rds"))
+stamp_output(file.path(OUT_DIR, "rw_primary_family_draws.rds"))
 rm(rw_base, t_star, abs_tstar)
 
 # =============================================================================
@@ -431,6 +433,7 @@ for (i in seq_along(count_dvs)) {
 
 # Save bootstrap results
 saveRDS(boot_results, file.path(OUT_DIR, "cf_bootstrap_results.rds"))
+stamp_output(file.path(OUT_DIR, "cf_bootstrap_results.rds"))
 
 # =============================================================================
 # PART E: HORSE RACE (escaped + contained + uncovered simultaneously)
@@ -493,6 +496,7 @@ for (nm in grep("^hr_", names(all_models), value = TRUE)) {
 cat("\n--- Horse race Wald tests, H0: beta_escaped = beta_contained (associational) ---\n")
 print(hr_wald)
 fwrite(hr_wald, file.path(OUT_DIR, "hr_wald_tests.csv"))
+stamp_output(file.path(OUT_DIR, "hr_wald_tests.csv"))
 
 # Print horse race
 hr_mods_tf <- all_models[grep("^hr_.*_tf$", names(all_models))]
@@ -532,10 +536,12 @@ print(desc_dt, digits = 4)
 
 # Save descriptives
 fwrite(desc_dt, file.path(OUT_DIR, "descriptive_stats.csv"))
+stamp_output(file.path(OUT_DIR, "descriptive_stats.csv"))
 
 # Save all model objects, stamped with the input-data fingerprint (C-014)
 attr(all_models, "data_md5") <- DATA_MD5
 saveRDS(all_models, file.path(OUT_DIR, "all_models.rds"))
+stamp_output(file.path(OUT_DIR, "all_models.rds"))
 cat("\nAll models saved to output/all_models.rds\n")
 
 # =============================================================================
@@ -622,6 +628,7 @@ for (i in seq_along(count_dvs)) {
     print(sort(sapply(names(st_count), function(x) sum(grepl(paste0("(^|,)", x, "(,|$)"), fd$states))), decreasing = TRUE))
   }
   saveRDS(d2_failed_draws, file.path(OUT_DIR, "cf_bootstrap_state_failed_draws.rds"))
+  stamp_output(file.path(OUT_DIR, "cf_bootstrap_state_failed_draws.rds"))
   if (n_valid_s < 0.95 * N_BOOT_STATE) {
     stop(sprintf("CF state-block bootstrap (%s): only %d / %d valid draws (< 95%%)",
                  label, n_valid_s, N_BOOT_STATE))
@@ -633,5 +640,6 @@ for (i in seq_along(count_dvs)) {
 }
 
 saveRDS(boot_results_state, file.path(OUT_DIR, "cf_bootstrap_state_results.rds"))
+stamp_output(file.path(OUT_DIR, "cf_bootstrap_state_results.rds"))
 
 cat("\n=== 01_analysis.R complete ===\n")

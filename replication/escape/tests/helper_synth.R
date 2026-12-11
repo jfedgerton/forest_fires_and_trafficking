@@ -142,3 +142,14 @@ prep_01_env <- function(env) {
   eval_block(MASTER, "^# Output provenance and checkpoints", "^# end provenance and checkpoints", env)
   invisible(env)
 }
+
+# For evaluating 04 blocks on outputs produced inside a test: load the helpers
+# and stamp (with env$DATA_MD5) any .rds/.csv in OUT_DIR that has no stamp yet,
+# standing in for the stage that would have written it.
+prep_04_env <- function(env) {
+  prep_01_env(env)
+  for (f in list.files(env$OUT_DIR, pattern = "\\.(rds|csv)$", full.names = TRUE)) {
+    if (!file.exists(paste0(f, ".md5stamp"))) env$stamp_output(f)
+  }
+  invisible(env)
+}

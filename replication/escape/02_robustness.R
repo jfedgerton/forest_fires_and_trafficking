@@ -11,6 +11,7 @@ cat("============================================\n\n")
 
 # Load models from 01 if not in environment
 if (!exists("all_models")) {
+  check_stamp(file.path(OUT_DIR, "all_models.rds"))
   all_models <- readRDS(file.path(OUT_DIR, "all_models.rds"))
   # Provenance: must have been built from the current input data (C-014)
   if (!identical(attr(all_models, "data_md5"), DATA_MD5)) {
@@ -239,6 +240,7 @@ if (nrow(placebo_timing) < n_timing_expected) {
               nrow(placebo_timing), n_timing_expected))
 }
 fwrite(placebo_timing, file.path(OUT_DIR, "placebo_timing.csv"))
+stamp_output(file.path(OUT_DIR, "placebo_timing.csv"))
 
 # P-c: INFERENCE CHECK (state-year permutation), not a placebo (round 2).
 # Residualise VPD on municipality + year-quarter FE. Draw ONE permutation of
@@ -327,7 +329,9 @@ if (length(perm_fail_msgs) > 0) {
 saveRDS(list(t_rf = perm_t_rf, t_obs_rf = t_obs_rf, nobs = perm_nobs,
              fail_messages = perm_fail_msgs, seed = 123L),
         file.path(OUT_DIR, "placebo_permutation_draws.rds"))
+stamp_output(file.path(OUT_DIR, "placebo_permutation_draws.rds"))
 fwrite(perm_summary, file.path(OUT_DIR, "placebo_permutation.csv"))
+stamp_output(file.path(OUT_DIR, "placebo_permutation.csv"))
 if (min(perm_summary$n_valid) < 0.95 * N_PERM) {
   stop(sprintf("P-c permutation: only %d / %d valid draws (< 95%%)", min(perm_summary$n_valid), N_PERM))
 }
@@ -889,6 +893,7 @@ for (i in seq_along(count_dvs)) {
 }
 
 saveRDS(ar_results, file.path(OUT_DIR, "ar_confidence_sets.rds"))
+stamp_output(file.path(OUT_DIR, "ar_confidence_sets.rds"))
 cat("  Anderson-Rubin done.\n")
 
 # =============================================================================
@@ -959,7 +964,9 @@ for (st in states) {
 }
 
 fwrite(loo_results, file.path(OUT_DIR, "leave_one_out_state.csv"))
+stamp_output(file.path(OUT_DIR, "leave_one_out_state.csv"))
 fwrite(loo_failures, file.path(OUT_DIR, "leave_one_out_state_failures.csv"))
+stamp_output(file.path(OUT_DIR, "leave_one_out_state_failures.csv"))
 if (nrow(loo_failures) > 0) {
   cat(sprintf("  WARNING: %d LOO fits failed:\n", nrow(loo_failures)))
   print(loo_failures)
@@ -1004,5 +1011,6 @@ for (lab in c("tf", "ue")) {
 # Save robust models, stamped with the input-data fingerprint (C-014)
 attr(robust_models, "data_md5") <- DATA_MD5
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))
+stamp_output(file.path(OUT_DIR, "robust_models.rds"))
 
 cat("\n=== 02_robustness.R complete ===\n")
