@@ -424,6 +424,37 @@ for (lab in c("tf", "ue")) {
 }
 
 # =============================================================================
+# TABLE 8D: START-YEAR SENSITIVITY (C-107)
+# =============================================================================
+cat("\n--- TABLE 8D: START-YEAR SENSITIVITY ---\n")
+
+for (lab in c("tf", "ue")) {
+  for (est in c("rf", "iv")) {
+    sy_mods <- list()
+    # Baseline (full sample): RF from 02 CHECK 9, IV from 01
+    for (form in c("count", "binary")) {
+      sy_mods[[paste0("base_", form)]] <- if (est == "rf") robust_models[[paste0("ufyq_rf_base_", form, "_", lab)]] else all_models[[paste0("iv_", form, "_", lab)]]
+      for (start_yr in c(2014L, 2016L, 2019L)) {
+        sy_mods[[paste0("start", start_yr, "_", form)]] <- robust_models[[paste0("start", start_yr, "_", est, "_", form, "_", lab)]]
+      }
+    }
+    sy_mods <- sy_mods[!sapply(sy_mods, is.null)]
+    if (length(sy_mods) > 0) {
+      et <- etable(sy_mods, tex = TRUE,
+                   title = sprintf("Start-Year Sensitivity: %s, %s", toupper(lab),
+                                   if (est == "rf") "Reduced Form" else "IV (Escaped Area)"),
+                   label = sprintf("tab:start_year_%s_%s", est, lab),
+                   style.tex = style.tex("aer"),
+                   fitstat = ~ n + r2,
+                   notes = paste("Columns: full sample (baseline), then samples starting in 2014, 2016 and 2019;",
+                                 "count outcome first, then binary. Municipality and year-quarter FE;",
+                                 "two-way clustering on municipality and year-quarter."))
+      write_tex(et, sprintf("tab_start_year_%s_%s.tex", est, lab))
+    }
+  }
+}
+
+# =============================================================================
 # TABLE 9: ROBUSTNESS — EXCLUDE UNCOVERED
 # =============================================================================
 cat("\n--- TABLE 9: EXCLUDING HIGH-UNCOVERED MUNICIPALITIES ---\n")

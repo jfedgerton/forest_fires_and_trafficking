@@ -675,6 +675,52 @@ if (length(ufyq_print) < 3L * 2L * length(count_dvs)) {
 }
 cat("  uf^yq FE check done.\n")
 
+# =============================================================================
+# CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) (C-107)
+# =============================================================================
+# The CAR snapshot is from 2026; later start years reduce the gap between the
+# fire and the property boundaries used to classify it. Same RF and IV as the
+# baseline (start year = first sample year), re-estimated on year >= start.
+cat("\n--- CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) ---\n")
+
+for (start_yr in c(2014L, 2016L, 2019L)) {
+  sub_dt <- merged_esc[year >= start_yr]
+  cat(sprintf("  Start %d: %d rows, %d munis, years %d-%d\n", start_yr, nrow(sub_dt),
+              uniqueN(sub_dt$code_muni), min(sub_dt$year), max(sub_dt$year)))
+  if (nrow(sub_dt) == 0) stop(sprintf("Start-year sensitivity: no rows with year >= %d", start_yr))
+
+  for (i in seq_along(count_dvs)) {
+    label <- sub("_count", "", count_dvs[i])
+    for (form in c("count", "binary")) {
+      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+
+      robust_models[[paste0("start", start_yr, "_rf_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
+
+      robust_models[[paste0("start", start_yr, "_iv_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+    }
+  }
+}
+rm(sub_dt)
+start_print <- robust_models[grep("^start[0-9]{4}_(rf|iv)_count_", names(robust_models))]
+start_print <- start_print[!sapply(start_print, is.null)]
+if (length(start_print) > 0) {
+  cat("  Start-year sensitivity (count outcomes):\n")
+  print(etable(start_print, se.below = TRUE))
+}
+n_start_expected <- 3L * 2L * 2L * length(count_dvs)
+n_start_ok <- sum(!sapply(robust_models[grep("^start[0-9]{4}_", names(robust_models))], is.null))
+if (n_start_ok < n_start_expected) {
+  cat(sprintf("  WARNING: %d of %d start-year models failed (see errors above)\n",
+              n_start_expected - n_start_ok, n_start_expected))
+}
+cat("  Start-year sensitivity done.\n")
+
 # Save robust models, stamped with the input-data fingerprint (C-014)
 attr(robust_models, "data_md5") <- DATA_MD5
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))
