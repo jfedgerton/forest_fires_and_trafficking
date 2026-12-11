@@ -29,6 +29,7 @@ OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
 set.seed(123)
 N_BOOT     <- 500        # bootstrap iterations for CF-Poisson
 STRESS_REP <- 100        # stressTestR replications per grid point
+N_PERM     <- 2000       # P-c state x year block permutation draws (02, C-102)
 
 # Create output directory
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)

@@ -314,23 +314,84 @@ if (length(alt_mods) > 0) {
 }
 
 # =============================================================================
-# TABLE 8: ROBUSTNESS — CONTAINED PLACEBO
+# TABLE 8: CONTAINED-FIRE IV (rescaling check, NOT a placebo) (C-102)
 # =============================================================================
-cat("\n--- TABLE 8: CONTAINED FIRE PLACEBO ---\n")
+cat("\n--- TABLE 8: CONTAINED-FIRE IV (rescaling check, not a placebo) ---\n")
 
-placebo_names <- grep("^placebo_", names(robust_models), value = TRUE)
-placebo_mods <- robust_models[placebo_names]
-placebo_mods <- placebo_mods[!sapply(placebo_mods, is.null)]
+contained_names <- grep("^contained_check_", names(robust_models), value = TRUE)
+contained_mods <- robust_models[contained_names]
+contained_mods <- contained_mods[!sapply(contained_mods, is.null)]
 
-if (length(placebo_mods) > 0) {
-  et <- etable(placebo_mods, tex = TRUE,
-               title = "Placebo: Contained Fire Area (IV with VPD)",
-               label = "tab:placebo_contained",
+if (length(contained_mods) > 0) {
+  et <- etable(contained_mods, tex = TRUE,
+               title = "Contained-Fire IV: A Rescaling of the Same Reduced Form (Not a Placebo)",
+               label = "tab:contained_check",
                style.tex = style.tex("aer"),
                fitstat = ~ n + r2 + ivwald1,
                fixef.group = list("Municipality FE" = "code_muni",
-                                  "Year-Quarter FE" = "yq"))
-  write_tex(et, "tab_placebo_contained.tex")
+                                  "Year-Quarter FE" = "yq"),
+               notes = paste("With a single instrument the contained-fire IV equals the reduced form",
+                             "divided by the contained-fire first stage. It is significant whenever the",
+                             "reduced form is, so it is not a placebo test."))
+  write_tex(et, "tab_contained_check.tex")
+}
+
+# =============================================================================
+# TABLE 8B: PLACEBOS (C-102): P-a lead, P-b lagged outcome, P-c permutation
+# =============================================================================
+cat("\n--- TABLE 8B: PLACEBOS ---\n")
+
+timing_names <- grep("^placebo_(lead|lagdv)_", names(robust_models), value = TRUE)
+timing_mods <- robust_models[timing_names]
+timing_mods <- timing_mods[!sapply(timing_mods, is.null)]
+
+if (length(timing_mods) > 0) {
+  et <- etable(timing_mods, tex = TRUE,
+               title = "Timing Placebos: Lead VPD (P-a) and Lagged Outcome (P-b)",
+               label = "tab:placebo_timing",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               fixef.group = list("Municipality FE" = "code_muni",
+                                  "Year-Quarter FE" = "yq"),
+               notes = paste("P-a: outcome at t on VPD at t and t+1; fails if the lead is significant with",
+                             "at least half the contemporaneous magnitude. P-b: outcome at t-1 on VPD at t;",
+                             "fails if significant. Reduced forms (no IV)."))
+  write_tex(et, "tab_placebo_timing.tex")
+}
+
+perm_file <- file.path(OUT_DIR, "placebo_permutation.csv")
+if (file.exists(perm_file)) {
+  perm <- fread(perm_file)
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\begin{threeparttable}",
+    "\\caption{Placebo P-c: State $\\times$ Year Block Permutation of VPD}",
+    "\\label{tab:placebo_permutation}",
+    "\\begin{tabular}{llccc}",
+    "\\toprule",
+    "Outcome & Statistic & Observed $t$ & Valid draws & Permutation $p$ \\\\",
+    "\\midrule")
+  for (r in seq_len(nrow(perm))) {
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %.3f & %d / %d & %.4f \\\\",
+      gsub("_", "\\\\_", perm$dv[r]),
+      if (perm$statistic[r] == "rf") "Reduced form" else "Total-fire IV",
+      perm$t_obs[r], perm$n_valid[r], perm$n_perm[r], perm$p_perm[r]))
+  }
+  tex_lines <- c(tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\begin{tablenotes}[flushleft]",
+    "\\small",
+    "\\item \\textit{Notes:} Within each state, years of residualised VPD (municipality and",
+    "year-quarter FE removed) are permuted as 4-quarter blocks, identically for all municipalities",
+    "in the state. Statistic: two-way clustered $t$. $p = (1 + \\#\\{|t^*| \\geq |t|\\})/(1 + B)$. Seed 123.",
+    "\\end{tablenotes}",
+    "\\end{threeparttable}",
+    "\\end{table}")
+  write_tex(tex_lines, "tab_placebo_permutation.tex")
+} else {
+  cat("  placebo_permutation.csv not found; skipping.\n")
 }
 
 # =============================================================================
