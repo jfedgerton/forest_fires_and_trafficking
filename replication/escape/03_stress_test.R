@@ -42,6 +42,10 @@ library(stressTestR)
 error_grid <- c(0, 0.25, 0.5, 1, 2)
 
 stress_results <- list()
+# Failed stress_test() calls (C-003, round 2): assigning NULL would drop the
+# element silently, so each failure is recorded by name and stops the run at
+# the guard after the tipping points.
+stress_failed <- character(0)
 
 # =============================================================================
 # PART A: PERTURB TREATMENT (escaped_area_km2)
@@ -128,7 +132,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in escaped_area_km2;",
                           "DV:", dv_c, "(OLS count)")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("treat_ols_count_", label)]] <<- conditionMessage(e); NULL })
 
   cat(sprintf("  Treatment perturbation: %s (PPML)\n", label))
   stress_results[[paste0("treat_ppml_count_", label)]] <- tryCatch(
@@ -143,7 +147,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in escaped_area_km2;",
                           "DV:", dv_c, "(PPML)")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("treat_ppml_count_", label)]] <<- conditionMessage(e); NULL })
 
   cat(sprintf("  Treatment perturbation: %s (OLS binary)\n", label))
   stress_results[[paste0("treat_ols_binary_", label)]] <- tryCatch(
@@ -158,7 +162,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in escaped_area_km2;",
                           "DV:", dv_b, "(OLS binary)")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("treat_ols_binary_", label)]] <<- conditionMessage(e); NULL })
 }
 
 cat("  Treatment perturbation done.\n\n")
@@ -208,7 +212,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in", dv_c,
                           "(floored at 0); OLS count")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("outcome_ols_count_", label)]] <<- conditionMessage(e); NULL })
 
   cat(sprintf("  Outcome perturbation: %s (PPML)\n", dv_c))
   stress_results[[paste0("outcome_ppml_count_", label)]] <- tryCatch(
@@ -223,7 +227,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in", dv_c,
                           "(floored at 0); PPML")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("outcome_ppml_count_", label)]] <<- conditionMessage(e); NULL })
 
   cat(sprintf("  Outcome perturbation: %s (OLS binary)\n", dv_b))
   stress_results[[paste0("outcome_ols_binary_", label)]] <- tryCatch(
@@ -238,7 +242,7 @@ for (i in seq_along(count_dvs)) {
       assumptions = paste("Additive measurement error in", dv_b,
                           "(clamped [0,1]); OLS binary")
     ),
-    error = function(e) { cat("    error:", e$message, "\n"); NULL })
+    error = function(e) { cat("    error:", e$message, "\n"); stress_failed[[paste0("outcome_ols_binary_", label)]] <<- conditionMessage(e); NULL })
 }
 
 cat("  Outcome perturbation done.\n\n")
@@ -298,11 +302,17 @@ for (nm in names(stress_results)) {
   }
 }
 
-# Every non-NULL stress result must have a tipping-point result (C-003)
+# Every non-NULL stress result must have a tipping-point result, and no
+# stress_test() call may have failed (C-003)
 n_stress_ok <- sum(!sapply(stress_results, is.null))
 if (length(tp_results) < n_stress_ok) {
   stop(sprintf("tipping_points failed for %d of %d stress results (see log above)",
                n_stress_ok - length(tp_results), n_stress_ok))
+}
+if (length(stress_failed) > 0) {
+  saveRDS(stress_failed, file.path(OUT_DIR, "stress_test_failures.rds"))
+  stop(sprintf("stress_test() failed for %d call(s): %s",
+               length(stress_failed), paste(sprintf("%s (%s)", names(stress_failed), stress_failed), collapse = "; ")))
 }
 
 # Save everything

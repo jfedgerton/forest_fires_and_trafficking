@@ -222,9 +222,15 @@ if (file.exists(cf_file)) {
     q <- quantile(bm[, coef_name], c(0.025, 0.975), na.rm = TRUE)
     sprintf("[%.4f, %.4f]", q[1], q[2])
   }
+  # The full-sample CF fit must exist: no fallback cell (C-003, round 2)
+  for (nm in c("tf", "ue")) {
+    if (is.null(all_models[[paste0("cf_poisson_", nm)]])) {
+      stop(sprintf("all_models has no cf_poisson_%s (full-sample CF fit failed); rerun 01_analysis.R", nm))
+    }
+  }
   pt_cell <- function(nm, coef_full) {
     m <- all_models[[paste0("cf_poisson_", nm)]]
-    if (is.null(m)) "--" else sprintf("%.4f", coef(m)[coef_full])
+    sprintf("%.4f", coef(m)[coef_full])
   }
 
   tex_lines <- c(
