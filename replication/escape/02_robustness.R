@@ -771,11 +771,26 @@ ar_results <- list()
 #   disjoint   - the accepted set has more than one component
 #   empty      - no accepted grid point (bounded case)
 # The full grid and p-values are saved with each set.
+# Grid edges (round 3): an NA p-value (failed fit) at an edge is not treated as
+# rejected; the nearest non-NA grid point stands in for the edge (logged).
 ar_set_summary <- function(grid, pvals, p_limit) {
   acc <- !is.na(pvals) & pvals > 0.05
   rej <- !is.na(pvals) & pvals <= 0.05
   n_on <- sum(rle(acc)$values)
   unbounded <- !is.na(p_limit) && p_limit > 0.05
+  ok_idx <- which(!is.na(pvals))
+  if (length(ok_idx) == 0) {
+    cat("    AR grid: every p-value is NA (all grid fits failed); set shape not determined\n")
+    return(list(ci_low = NA_real_, ci_high = NA_real_, n_components = NA_integer_, gap_low = NA_real_, gap_high = NA_real_,
+                gap_beyond_grid_low = NA, gap_beyond_grid_high = NA, n_gap_pieces = 0L,
+                shape = "not determined: all grid fits failed (NA)"))
+  }
+  i_lo <- min(ok_idx); i_hi <- max(ok_idx)
+  if (i_lo > 1L) cat(sprintf("    AR grid: %d NA p-value(s) at the lower edge; nearest non-NA point %.6g (index %d) used as the edge\n",
+                             i_lo - 1L, grid[i_lo], i_lo))
+  if (i_hi < length(pvals)) cat(sprintf("    AR grid: %d NA p-value(s) at the upper edge; nearest non-NA point %.6g (index %d) used as the edge\n",
+                                        length(pvals) - i_hi, grid[i_hi], i_hi))
+  acc_lo <- acc[i_lo]; acc_hi <- acc[i_hi]
   out <- list(ci_low = NA_real_, ci_high = NA_real_, n_components = n_on,
               gap_low = NA_real_, gap_high = NA_real_,
               gap_beyond_grid_low = NA, gap_beyond_grid_high = NA, n_gap_pieces = 0L)
@@ -784,14 +799,14 @@ ar_set_summary <- function(grid, pvals, p_limit) {
     out$ci_low <- -Inf
     out$ci_high <- Inf
     # Off-grid tails: separate components when the adjacent grid edge is not accepted
-    out$n_components <- n_on + as.integer(!acc[1]) + as.integer(!acc[length(acc)])
+    out$n_components <- n_on + as.integer(!acc_lo) + as.integer(!acc_hi)
     shape <- c(shape, "unbounded")
     if (out$n_components > 1) shape <- c(shape, sprintf("disjoint (%d components)", out$n_components))
     if (any(rej)) {
       out$gap_low  <- min(grid[rej])
       out$gap_high <- max(grid[rej])
-      out$gap_beyond_grid_low  <- !acc[1]
-      out$gap_beyond_grid_high <- !acc[length(acc)]
+      out$gap_beyond_grid_low  <- !acc_lo
+      out$gap_beyond_grid_high <- !acc_hi
       out$n_gap_pieces <- sum(rle(rej)$values)
       shape <- c(shape, sprintf("excluded gap [%.6g, %.6g]", out$gap_low, out$gap_high))
       if (out$n_gap_pieces > 1) shape <- c(shape, sprintf("gap has %d pieces on grid (hull shown)", out$n_gap_pieces))
@@ -807,7 +822,7 @@ ar_set_summary <- function(grid, pvals, p_limit) {
     } else {
       out$ci_low  <- min(grid[acc])
       out$ci_high <- max(grid[acc])
-      if (acc[1] || acc[length(acc)]) shape <- c(shape, "truncated at grid edge")
+      if (acc_lo || acc_hi) shape <- c(shape, "truncated at grid edge")
     }
     if (n_on > 1) shape <- c(shape, sprintf("disjoint (%d components)", n_on))
   }

@@ -124,4 +124,27 @@ tf4 <- file.path(env4$tab_dir, "tab_ar_ci.tex")
 tl <- if (file.exists(tf4)) readLines(tf4) else character(0)
 check(any(grepl("$-\\infty$", tl, fixed = TRUE)) && any(grepl("disjoint", tl, fixed = TRUE)),
       "(c) AR table prints -infinity and the disjoint flag")
+# Round 3 (code-reviewer N3): an NA p-value at a grid edge must not count as
+# rejected for the beyond-grid flags, tail components or truncation; the nearest
+# non-NA edge is used and logged.
+ef <- new.env()
+eval_block(f02, "^ar_set_summary <- function", "^fs_ar_limit <- tryCatch", ef)
+g9 <- seq(-4, 4, length.out = 9)
+# Unbounded (p_limit > .05): accepted - rejected gap - accepted, NA at both edges
+pu <- c(NA, NA, 0.3, 0.3, 0.01, 0.01, 0.3, 0.3, NA)
+lu <- capture.output(su <- ef$ar_set_summary(g9, pu, 0.5))
+check(su$n_components == 2L && identical(su$gap_beyond_grid_low, FALSE) && identical(su$gap_beyond_grid_high, FALSE) &&
+        !grepl("beyond grid", su$shape), sprintf("(n1) NA edges with accepted neighbours: 2 components, gap within grid (got %d; %s)", su$n_components, su$shape))
+check(any(grepl("NA", lu) & grepl("edge", lu)), "(n1) NA grid edges logged")
+# Unbounded, NA edge next to a rejected point: still beyond grid on that side
+pr <- c(NA, 0.01, 0.01, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3)
+invisible(capture.output(sr <- ef$ar_set_summary(g9, pr, 0.5)))
+check(identical(sr$gap_beyond_grid_low, TRUE) && identical(sr$gap_beyond_grid_high, FALSE) && sr$n_components == 2L,
+      "(n2) nearest non-NA edge rejected -> gap beyond grid (below), lower tail a separate component")
+# Bounded (p_limit <= .05): NA edge next to an accepted point -> truncated
+pb <- c(NA, 0.3, 0.3, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01)
+invisible(capture.output(sb <- ef$ar_set_summary(g9, pb, 0.01)))
+check(grepl("truncated at grid edge", sb$shape), "(n3) bounded set: NA edge next to accepted point -> truncated at grid edge")
+invisible(capture.output(sn <- ef$ar_set_summary(g9, rep(NA_real_, 9), 0.5)))
+check(grepl("not determined", sn$shape) && is.na(sn$gap_beyond_grid_low), "(n4) all-NA grid: shape not determined, flags NA")
 finish("test_C004")
