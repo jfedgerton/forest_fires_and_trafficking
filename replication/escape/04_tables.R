@@ -261,14 +261,19 @@ if (file.exists(cf_file)) {
     q <- quantile(bm[, coef_name], c(0.025, 0.975), na.rm = TRUE)
     sprintf("[%.4f, %.4f]", q[1], q[2])
   }
-  # The full-sample CF fit must exist: no fallback cell (C-003, round 2)
+  # The full-sample CF fits must exist: no fallback cell (C-003, round 2)
   for (nm in c("tf", "ue")) {
-    if (is.null(all_models[[paste0("cf_poisson_", nm)]])) {
-      stop(sprintf("all_models has no cf_poisson_%s (full-sample CF fit failed); rerun 01_analysis.R", nm))
+    for (pre in c("cf_poisson_", "cf_poisson_ppmlfs_")) {
+      if (is.null(all_models[[paste0(pre, nm)]])) {
+        stop(sprintf("all_models has no %s%s (full-sample CF fit failed); rerun 01_analysis.R", pre, nm))
+      }
+    }
+    if (is.null(attr(cf_boot[[nm]], "n_valid_ppmlfs"))) {
+      stop(sprintf("cf_bootstrap_results.rds has no Poisson first-stage variant for '%s'; rerun 01_analysis.R", nm))
     }
   }
-  pt_cell <- function(nm, coef_full) {
-    m <- all_models[[paste0("cf_poisson_", nm)]]
+  pt_cell <- function(nm, coef_full, pre = "cf_poisson_") {
+    m <- all_models[[paste0(pre, nm)]]
     sprintf("%.4f", coef(m)[coef_full])
   }
 
@@ -293,6 +298,19 @@ if (file.exists(cf_file)) {
     sprintf("\\quad 95\\%% CI, state-block bootstrap & %s & %s \\\\",
             fmt_ci(cf_boot_state$tf, "resid_fs"), fmt_ci(cf_boot_state$ue, "resid_fs")),
     "\\midrule",
+    "\\multicolumn{3}{l}{\\textit{Variant: Poisson first stage (generalized residual $y - e^{x\\hat b}$)}} \\\\",
+    sprintf("Escaped area & %s & %s \\\\", pt_cell("tf", "escaped_area_km2", "cf_poisson_ppmlfs_"),
+            pt_cell("ue", "escaped_area_km2", "cf_poisson_ppmlfs_")),
+    sprintf("\\quad 95\\%% CI, municipality bootstrap & %s & %s \\\\",
+            fmt_ci(cf_boot$tf, "escaped_area_km2_ppmlfs"), fmt_ci(cf_boot$ue, "escaped_area_km2_ppmlfs")),
+    sprintf("First-stage generalized residual & %s & %s \\\\", pt_cell("tf", "resid_ppmlfs_full", "cf_poisson_ppmlfs_"),
+            pt_cell("ue", "resid_ppmlfs_full", "cf_poisson_ppmlfs_")),
+    sprintf("\\quad 95\\%% CI, municipality bootstrap & %s & %s \\\\",
+            fmt_ci(cf_boot$tf, "resid_ppmlfs"), fmt_ci(cf_boot$ue, "resid_ppmlfs")),
+    sprintf("Valid bootstrap replications (Poisson first stage) & %d / %d & %d / %d \\\\",
+            attr(cf_boot$tf, "n_valid_ppmlfs"), attr(cf_boot$tf, "n_boot"),
+            attr(cf_boot$ue, "n_valid_ppmlfs"), attr(cf_boot$ue, "n_boot")),
+    "\\midrule",
     sprintf("Valid bootstrap replications (municipality) & %d / %d & %d / %d \\\\",
             attr(cf_boot$tf, "n_valid"), attr(cf_boot$tf, "n_boot"),
             attr(cf_boot$ue, "n_valid"), attr(cf_boot$ue, "n_boot")),
@@ -307,7 +325,10 @@ if (file.exists(cf_file)) {
     "OLS first stage, Poisson second stage with first-stage residuals.",
     "Percentile bootstrap CIs. Headline: municipality-cluster resampling;",
     "robustness: resampling whole states. The residual coefficient tests endogeneity",
-    "only if the instrument is valid.",
+    "only if the instrument is valid. State-block CIs rest on few clusters (about 27 states),",
+    "so percentile intervals can be unreliable (undercoverage); read them as a robustness check.",
+    "Variant: Poisson (PPML) first stage of escaped area on VPD with the same fixed effects, its",
+    "generalized residual in the second stage, bootstrapped on the same municipality draws.",
     "Municipality and year-quarter fixed effects included.",
     "\\end{tablenotes}",
     "\\end{threeparttable}",

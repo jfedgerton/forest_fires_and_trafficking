@@ -282,20 +282,22 @@ for (i in seq_along(count_dvs)) {
 
   cat(sprintf("\n  CF-Poisson: %s (%d bootstraps)\n", toupper(label), N_BOOT))
 
-  # Bootstrap coefficient storage
-  bmat <- matrix(NA_real_, nrow = N_BOOT, ncol = 2,
-                 dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
+  # Bootstrap coefficient storage. Columns 3-4: CF variant with a Poisson (PPML)
+  # first stage of escaped area on VPD + FE and the generalized residual
+  # y - exp(xb) in the second stage (C-113, round 2), fitted on the same draws.
+  bmat <- matrix(NA_real_, nrow = N_BOOT, ncol = 4,
+                 dimnames = list(NULL, c("escaped_area_km2", "resid_fs", "escaped_area_km2_ppmlfs", "resid_ppmlfs")))
 
   munis <- unique(merged_esc$code_muni)
   boot_fail_msgs <- character(0)
+  boot_fail_msgs_p <- character(0)
 
   for (b in seq_len(N_BOOT)) {
+    boot_munis <- sample(munis, replace = TRUE)
+    # Proper cluster bootstrap: duplicate rows for multiply-drawn munis
+    boot_key <- data.table(code_muni = boot_munis, boot_id = seq_along(boot_munis))
+    boot_dt <- merged_esc[boot_key, on = "code_muni", allow.cartesian = TRUE]
     tryCatch({
-      boot_munis <- sample(munis, replace = TRUE)
-      # Proper cluster bootstrap: duplicate rows for multiply-drawn munis
-      boot_key <- data.table(code_muni = boot_munis, boot_id = seq_along(boot_munis))
-      boot_dt <- merged_esc[boot_key, on = "code_muni", allow.cartesian = TRUE]
-
       fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
                     data = boot_dt)
       # na.rm = FALSE pads rows dropped by feols (singletons) with NA
@@ -311,6 +313,21 @@ for (i in seq_along(count_dvs)) {
       bmat[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
     }, error = function(e) {
       boot_fail_msgs <<- c(boot_fail_msgs, conditionMessage(e))
+    })
+    # Poisson first-stage variant on the same draw
+    tryCatch({
+      fsp_b <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
+      if (!isTRUE(fsp_b$convStatus)) stop("PPML first stage did not converge")
+      gres_b <- residuals(fsp_b, type = "response", na.rm = FALSE)
+      stopifnot(length(gres_b) == nrow(boot_dt))
+      boot_dt[, resid_ppmlfs := gres_b]
+      cfp_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs | code_muni + yq")),
+                      data = boot_dt)
+      if (!isTRUE(cfp_b$convStatus)) stop("second-stage fepois (PPML first stage) did not converge")
+      bmat[b, "escaped_area_km2_ppmlfs"] <- coef(cfp_b)["escaped_area_km2"]
+      bmat[b, "resid_ppmlfs"]            <- coef(cfp_b)["resid_ppmlfs"]
+    }, error = function(e) {
+      boot_fail_msgs_p <<- c(boot_fail_msgs_p, conditionMessage(e))
     })
 
     if (b %% 25 == 0) gc()
@@ -331,6 +348,19 @@ for (i in seq_along(count_dvs)) {
   if (n_valid < 0.95 * N_BOOT) {
     stop(sprintf("CF bootstrap (%s): only %d / %d valid bootstrap draws (< 95%%)",
                  label, n_valid, N_BOOT))
+  }
+  n_valid_p <- sum(!is.na(bmat[, "escaped_area_km2_ppmlfs"]))
+  attr(bmat, "n_valid_ppmlfs") <- as.integer(n_valid_p)
+  attr(bmat, "fail_messages_ppmlfs") <- boot_fail_msgs_p
+  boot_results[[label]] <- bmat
+  cat(sprintf("  Valid bootstrap iterations, Poisson first-stage variant: %d / %d\n", n_valid_p, N_BOOT))
+  if (length(boot_fail_msgs_p) > 0) {
+    cat(sprintf("  Poisson first-stage variant failures: %d. Messages (count):\n", length(boot_fail_msgs_p)))
+    print(table(boot_fail_msgs_p))
+  }
+  if (n_valid_p < 0.95 * N_BOOT) {
+    stop(sprintf("CF bootstrap, Poisson first-stage variant (%s): only %d / %d valid bootstrap draws (< 95%%)",
+                 label, n_valid_p, N_BOOT))
   }
 
   # Full-sample point estimate
@@ -363,77 +393,29 @@ for (i in seq_along(count_dvs)) {
   }
 
   merged_esc[, resid_fs_full := NULL]
+
+  # Full-sample Poisson first-stage variant (rows of munis dropped by the PPML
+  # first stage, e.g. all-zero escaped area, get NA residuals and drop)
+  fsp_full <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = merged_esc)
+  if (!isTRUE(fsp_full$convStatus)) stop("Full-sample PPML first stage did not converge")
+  gres_full <- residuals(fsp_full, type = "response", na.rm = FALSE)
+  stopifnot(length(gres_full) == nrow(merged_esc))
+  merged_esc[, resid_ppmlfs_full := gres_full]
+  cfp_full <- tryCatch(
+    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs_full | code_muni + yq")),
+           data = merged_esc, cluster = ~code_muni + yq),
+    error = function(e) { cat("  CF (Poisson first stage) full error:", e$message, "\n"); NULL })
+  if (!is.null(cfp_full)) {
+    ci_p <- quantile(bmat[, "escaped_area_km2_ppmlfs"], c(0.025, 0.975), na.rm = TRUE)
+    cat(sprintf("  Poisson first-stage variant: escaped_area_km2 coef=%.6e, 95%% percentile CI [%.6e, %.6e], N = %d\n",
+                coef(cfp_full)["escaped_area_km2"], ci_p[1], ci_p[2], nobs(cfp_full)))
+    all_models[[paste0("cf_poisson_ppmlfs_", label)]] <- cfp_full
+  }
+  merged_esc[, resid_ppmlfs_full := NULL]
 }
 
 # Save bootstrap results
 saveRDS(boot_results, file.path(OUT_DIR, "cf_bootstrap_results.rds"))
-
-# =============================================================================
-# PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (robustness; C-113)
-# =============================================================================
-# Same CF procedure as PART D (headline: municipality bootstrap), resampling
-# whole states with replacement. Percentile CIs. Expected cost on Roar: one
-# feols + one fepois per draw on ~290k rows, about 2-4 s per draw single-
-# threaded, so N_BOOT_STATE = 2000 x 2 outcomes takes about 2-4.5 h.
-cat("\n--- PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (N_BOOT_STATE =", N_BOOT_STATE, ") ---\n")
-
-boot_results_state <- list()
-boot_states <- sort(unique(merged_esc$state_code))
-cat(sprintf("  States resampled: %d\n", length(boot_states)))
-
-for (i in seq_along(count_dvs)) {
-  dv_c <- count_dvs[i]
-  label <- sub("_count", "", dv_c)
-
-  bmat_s <- matrix(NA_real_, nrow = N_BOOT_STATE, ncol = 2,
-                   dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
-  boot_fail_msgs_s <- character(0)
-
-  for (b in seq_len(N_BOOT_STATE)) {
-    tryCatch({
-      draw_states <- sample(boot_states, replace = TRUE)
-      boot_key <- data.table(state_code = draw_states, boot_id = seq_along(draw_states))
-      boot_dt <- merged_esc[boot_key, on = "state_code", allow.cartesian = TRUE]
-
-      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
-      res_b <- residuals(fs_b, na.rm = FALSE)
-      stopifnot(length(res_b) == nrow(boot_dt))
-      boot_dt[, resid_fs := res_b]
-
-      cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
-                     data = boot_dt)
-      if (!isTRUE(cf_b$convStatus)) stop("second-stage fepois did not converge")
-
-      bmat_s[b, "escaped_area_km2"] <- coef(cf_b)["escaped_area_km2"]
-      bmat_s[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
-    }, error = function(e) {
-      boot_fail_msgs_s <<- c(boot_fail_msgs_s, conditionMessage(e))
-    })
-    if (b %% 25 == 0) gc()
-    if (b %% 250 == 0) cat(sprintf("    state-block iteration %d\n", b))
-  }
-
-  n_valid_s <- sum(!is.na(bmat_s[, "escaped_area_km2"]))
-  attr(bmat_s, "n_valid") <- as.integer(n_valid_s)
-  attr(bmat_s, "n_boot")  <- as.integer(N_BOOT_STATE)
-  attr(bmat_s, "fail_messages") <- boot_fail_msgs_s
-  boot_results_state[[label]] <- bmat_s
-  cat(sprintf("  %s: valid state-block draws: %d / %d\n", toupper(label), n_valid_s, N_BOOT_STATE))
-  if (length(boot_fail_msgs_s) > 0) {
-    cat(sprintf("  State-block bootstrap failures: %d. Messages (count):\n", length(boot_fail_msgs_s)))
-    print(table(boot_fail_msgs_s))
-  }
-  if (n_valid_s < 0.95 * N_BOOT_STATE) {
-    stop(sprintf("CF state-block bootstrap (%s): only %d / %d valid draws (< 95%%)",
-                 label, n_valid_s, N_BOOT_STATE))
-  }
-  ci_esc_s <- quantile(bmat_s[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
-  ci_res_s <- quantile(bmat_s[, "resid_fs"], c(0.025, 0.975), na.rm = TRUE)
-  cat(sprintf("  escaped_area_km2 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_esc_s[1], ci_esc_s[2]))
-  cat(sprintf("  resid_fs 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_res_s[1], ci_res_s[2]))
-}
-
-saveRDS(boot_results_state, file.path(OUT_DIR, "cf_bootstrap_state_results.rds"))
 
 # =============================================================================
 # PART E: HORSE RACE (escaped + contained + uncovered simultaneously)
@@ -540,5 +522,84 @@ fwrite(desc_dt, file.path(OUT_DIR, "descriptive_stats.csv"))
 attr(all_models, "data_md5") <- DATA_MD5
 saveRDS(all_models, file.path(OUT_DIR, "all_models.rds"))
 cat("\nAll models saved to output/all_models.rds\n")
+
+# =============================================================================
+# PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (robustness; C-113)
+# =============================================================================
+# Same CF procedure as PART D (headline: municipality bootstrap), resampling
+# whole states with replacement. Percentile CIs. Runs LAST, after
+# all_models.rds and the headline CF results are saved, so a stop() here
+# cannot abort the headline run (C-113, round 2). Seed 123 set at the start.
+# States drawn in failed draws are saved and logged. Expected cost on Roar: one
+# feols + one fepois per draw on ~290k rows, about 2-4 s per draw single-
+# threaded, so N_BOOT_STATE = 2000 x 2 outcomes takes about 2-4.5 h.
+cat("\n--- PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (N_BOOT_STATE =", N_BOOT_STATE, ") ---\n")
+set.seed(123)
+d2_failed_draws <- data.table(dv = character(), draw = integer(), states = character(), error = character())
+
+boot_results_state <- list()
+boot_states <- sort(unique(merged_esc$state_code))
+cat(sprintf("  States resampled: %d\n", length(boot_states)))
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  bmat_s <- matrix(NA_real_, nrow = N_BOOT_STATE, ncol = 2,
+                   dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
+  boot_fail_msgs_s <- character(0)
+
+  for (b in seq_len(N_BOOT_STATE)) {
+    draw_states <- sample(boot_states, replace = TRUE)
+    tryCatch({
+      boot_key <- data.table(state_code = draw_states, boot_id = seq_along(draw_states))
+      boot_dt <- merged_esc[boot_key, on = "state_code", allow.cartesian = TRUE]
+
+      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
+      res_b <- residuals(fs_b, na.rm = FALSE)
+      stopifnot(length(res_b) == nrow(boot_dt))
+      boot_dt[, resid_fs := res_b]
+
+      cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
+                     data = boot_dt)
+      if (!isTRUE(cf_b$convStatus)) stop("second-stage fepois did not converge")
+
+      bmat_s[b, "escaped_area_km2"] <- coef(cf_b)["escaped_area_km2"]
+      bmat_s[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
+    }, error = function(e) {
+      boot_fail_msgs_s <<- c(boot_fail_msgs_s, conditionMessage(e))
+      d2_failed_draws <<- rbind(d2_failed_draws, data.table(
+        dv = label, draw = b, states = paste(sort(draw_states), collapse = ","), error = conditionMessage(e)))
+    })
+    if (b %% 25 == 0) gc()
+    if (b %% 250 == 0) cat(sprintf("    state-block iteration %d\n", b))
+  }
+
+  n_valid_s <- sum(!is.na(bmat_s[, "escaped_area_km2"]))
+  attr(bmat_s, "n_valid") <- as.integer(n_valid_s)
+  attr(bmat_s, "n_boot")  <- as.integer(N_BOOT_STATE)
+  attr(bmat_s, "fail_messages") <- boot_fail_msgs_s
+  boot_results_state[[label]] <- bmat_s
+  cat(sprintf("  %s: valid state-block draws: %d / %d\n", toupper(label), n_valid_s, N_BOOT_STATE))
+  if (length(boot_fail_msgs_s) > 0) {
+    cat(sprintf("  State-block bootstrap failures: %d. Messages (count):\n", length(boot_fail_msgs_s)))
+    print(table(boot_fail_msgs_s))
+    fd <- d2_failed_draws[dv == label]
+    st_count <- table(unlist(strsplit(fd$states, ",")))
+    cat("  States present in failed state-block draws (number of failed draws containing each state):\n")
+    print(sort(sapply(names(st_count), function(x) sum(grepl(paste0("(^|,)", x, "(,|$)"), fd$states))), decreasing = TRUE))
+  }
+  saveRDS(d2_failed_draws, file.path(OUT_DIR, "cf_bootstrap_state_failed_draws.rds"))
+  if (n_valid_s < 0.95 * N_BOOT_STATE) {
+    stop(sprintf("CF state-block bootstrap (%s): only %d / %d valid draws (< 95%%)",
+                 label, n_valid_s, N_BOOT_STATE))
+  }
+  ci_esc_s <- quantile(bmat_s[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
+  ci_res_s <- quantile(bmat_s[, "resid_fs"], c(0.025, 0.975), na.rm = TRUE)
+  cat(sprintf("  escaped_area_km2 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_esc_s[1], ci_esc_s[2]))
+  cat(sprintf("  resid_fs 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_res_s[1], ci_res_s[2]))
+}
+
+saveRDS(boot_results_state, file.path(OUT_DIR, "cf_bootstrap_state_results.rds"))
 
 cat("\n=== 01_analysis.R complete ===\n")
