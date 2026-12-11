@@ -161,7 +161,9 @@ check(env2$res != "ok" && grepl("state-block bootstrap \\(tf\\).*< 95%", env2$re
 # (12) failed-draw states logged; (14) headline saved before D2 stops
 env3 <- new.env()
 env3$merged_esc <- copy(me2); env3$count_dvs <- r$objs$count_dvs; env3$binary_dvs <- r$objs$binary_dvs
-env3$all_models <- list(); env3$N_BOOT <- 30L; env3$N_BOOT_STATE <- 60L; env3$OUT_DIR <- new_base("c113full")
+# N_RW: PART C3 (Romano-Wolf, C-120 follow-up) now runs between the save and D1B;
+# the family models (PART C2) are not in this block, so C3 records a non-fatal failure
+env3$all_models <- list(); env3$N_BOOT <- 30L; env3$N_BOOT_STATE <- 60L; env3$N_RW <- 50L; env3$OUT_DIR <- new_base("c113full")
 env3$DATA_MD5 <- "test"; if (exists("prep_01_env")) prep_01_env(env3)
 out3 <- character(0)
 res3 <- tryCatch({ out3 <- capture.output(eval_block(f01, "^# PART D: CONTROL FUNCTION", "01_analysis.R complete", env3)); "ok" },

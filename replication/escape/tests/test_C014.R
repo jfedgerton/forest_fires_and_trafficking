@@ -27,7 +27,7 @@ check(identical(attr(am, "data_md5"), expected), "(1) all_models.rds carries dat
 
 # (1b) Sidecar stamps for every 01 output: data md5 (independent digest) and file md5
 outs01 <- c("all_models.rds", "cf_bootstrap_results.rds", "cf_bootstrap_state_results.rds", "hr_wald_tests.csv",
-            "descriptive_stats.csv", "rw_primary_family.csv", "rw_primary_family_draws.rds", "cf_bootstrap_state_failed_draws.rds",
+            "descriptive_stats.csv", "rw_primary_family.csv", "rw_primary_family_draws.rds", "rw_primary_family_status.csv", "cf_bootstrap_state_failed_draws.rds",
             "cf_ppmlfs_results.rds", "cf_ppmlfs_failures.csv")
 stamp_ok <- TRUE
 for (f in outs01) {
@@ -54,7 +54,7 @@ for (fn in c("01_analysis.R", "02_robustness.R", "03_stress_test.R")) {
   }
 }
 src4 <- paste(readLines(file.path(ESC_DIR, "04_tables.R")), collapse = "\n")
-read4 <- c("all_models.rds", "robust_models.rds", "descriptive_stats.csv", "rw_primary_family.csv", "cf_bootstrap_results.rds",
+read4 <- c("all_models.rds", "robust_models.rds", "descriptive_stats.csv", "rw_primary_family.csv", "rw_primary_family_status.csv", "cf_bootstrap_results.rds",
            "cf_bootstrap_state_results.rds", "hr_wald_tests.csv", "placebo_permutation.csv", "ar_confidence_sets.rds",
            "leave_one_out_state.csv", "stress_tipping_summary.csv", "stress_s1_tipping.csv", "stress_s1_summary.csv",
            "stress_r6_tipping.csv", "stress_r6_summary.csv")

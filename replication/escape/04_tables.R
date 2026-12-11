@@ -201,10 +201,43 @@ if (length(iv_mods) > 0) {
 # =============================================================================
 cat("\n--- TABLE 4B: PROVISIONAL PRIMARY FAMILY (RF + total-fire IV), Romano-Wolf ---\n")
 
+# RW is non-fatal in 01 (PART C3): if its status is not ok or the files are
+# absent, print unadjusted (muni-clustered) p with "RW not available (see log)"
 rw_file <- file.path(OUT_DIR, "rw_primary_family.csv")
-if (!file.exists(rw_file)) stop("rw_primary_family.csv not found; rerun 01_analysis.R")
-check_stamp(rw_file)
-rw_tab <- fread(rw_file)
+rw_status_file <- file.path(OUT_DIR, "rw_primary_family_status.csv")
+rw_status <- "rw_primary_family_status.csv not found"
+if (file.exists(rw_status_file)) {
+  check_stamp(rw_status_file)
+  rw_status <- fread(rw_status_file)$status[1]
+}
+rw_ok <- identical(rw_status, "ok") && file.exists(rw_file)
+if (file.exists(rw_file)) {
+  check_stamp(rw_file)
+  rw_tab <- fread(rw_file)
+} else {
+  # Fall back to the family models saved in all_models (muni-clustered SE / p)
+  rw_tab <- data.table(estimator = character(), form = character(), dv = character(), coef = numeric(),
+                       se = numeric(), p_unadj = numeric(), p_rw = numeric(), n_obs = integer(), B = integer(), n_valid = integer())
+  fam_dv <- sub("^rf_count_", "", grep("^rf_count_", names(all_models), value = TRUE))
+  for (est in c("rf", "iv_total")) {
+    for (form in c("count", "binary")) {
+      for (dv in fam_dv) {
+        m <- all_models[[paste0(est, "_", form, "_", dv)]]
+        if (is.null(m)) next
+        # Needs merged_esc (master.R loads it before any stage); NA if unavailable
+        se_m <- tryCatch(unname(se(m, cluster = ~code_muni)[1]), error = function(e) { cat("  4B fallback SE error:", conditionMessage(e), "\n"); NA_real_ })
+        p_m <- tryCatch(unname(pvalue(m, cluster = ~code_muni)[1]), error = function(e) NA_real_)
+        rw_tab <- rbind(rw_tab, data.table(estimator = est, form = form, dv = dv, coef = unname(coef(m)[1]),
+                                           se = se_m, p_unadj = p_m,
+                                           p_rw = NA_real_, n_obs = nobs(m), B = NA_integer_, n_valid = NA_integer_))
+      }
+    }
+  }
+}
+if (!rw_ok) {
+  rw_tab[, p_rw := NA_real_]
+  cat(sprintf("  WARNING: Romano-Wolf p not available (%s); Table 4B shows unadjusted muni-clustered p only\n", rw_status))
+}
 tex_lines <- c(
   "\\begin{table}[htbp]",
   "\\centering",
@@ -216,9 +249,10 @@ tex_lines <- c(
   "Estimator & Outcome & Form & Coef. & SE & $p$ & Romano--Wolf $p$ & N \\\\",
   "\\midrule")
 for (r in seq_len(nrow(rw_tab))) {
-  tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %.4f & %.4f & %.4f & %.4f & %s \\\\",
+  tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %.4f & %.4f & %.4f & %s & %s \\\\",
     if (rw_tab$estimator[r] == "rf") "Reduced form (VPD)" else "IV (total fire area)",
-    toupper(rw_tab$dv[r]), rw_tab$form[r], rw_tab$coef[r], rw_tab$se[r], rw_tab$p_unadj[r], rw_tab$p_rw[r],
+    toupper(rw_tab$dv[r]), rw_tab$form[r], rw_tab$coef[r], rw_tab$se[r], rw_tab$p_unadj[r],
+    if (is.na(rw_tab$p_rw[r])) "--" else sprintf("%.4f", rw_tab$p_rw[r]),
     format(rw_tab$n_obs[r], big.mark = ",")))
 }
 tex_lines <- c(tex_lines,
@@ -228,8 +262,9 @@ tex_lines <- c(tex_lines,
   "\\small",
   "\\item \\textit{Notes:} Provisional primary family (8 hypotheses), to be revisited after diagnostic D3.",
   "SEs and unadjusted $p$: clustered by municipality only, matching the bootstrap studentisation.",
-  sprintf("Romano--Wolf step-down $p$: municipality-cluster pairs bootstrap-$t$, B = %d (%d valid), seed 123.",
-          rw_tab$B[1], rw_tab$n_valid[1]),
+  if (rw_ok) sprintf("Romano--Wolf step-down $p$: municipality-cluster pairs bootstrap-$t$, B = %d (%d valid), seed 123.",
+                    rw_tab$B[1], rw_tab$n_valid[1]) else
+    "Romano--Wolf $p$: RW not available (see log); unadjusted $p$ only.",
   "Romano--Wolf inference is municipality-clustered and ignores quarter-level (cross-sectional) dependence.",
   "With one instrument, the total-fire IV coefficient is the reduced form divided by the first stage, so its null",
   "equals the reduced-form null: the 8 hypotheses are 4 distinct nulls.",

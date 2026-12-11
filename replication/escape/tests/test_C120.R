@@ -24,7 +24,9 @@ run_c2 <- function(nrw) {
   env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
   env$OUT_DIR <- new_base("c120"); env$N_RW <- nrw; env$DATA_MD5 <- "test"
   if (exists("prep_01_env")) prep_01_env(env)
-  out <- capture.output(eval_block(f01, "^# PART C2: PROVISIONAL PRIMARY FAMILY", "^# PART D: CONTROL FUNCTION", env))
+  # Models (PART C2), then the Romano-Wolf block (PART C3, after the all_models save)
+  out <- capture.output(eval_block(f01, "^# PART C2: PROVISIONAL PRIMARY FAMILY", "^# PART D: CONTROL FUNCTION", env),
+                        eval_block(f01, "^# PART C3: ROMANO-WOLF", "^# PART D1B: CF IV-POISSON, POISSON", env))
   list(env = env, out = out)
 }
 r <- tryCatch(run_c2(199L), error = function(e) { cat("  error:", conditionMessage(e), "\n"); NULL })
@@ -97,7 +99,8 @@ run_c2_on <- function(dd, nrw, file = f01) {
   env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
   env$OUT_DIR <- new_base("c120n"); env$N_RW <- nrw; env$DATA_MD5 <- "test"
   prep_01_env(env)
-  out <- capture.output(eval_block(file, "^# PART C2: PROVISIONAL PRIMARY FAMILY", "^# PART D: CONTROL FUNCTION", env))
+  out <- capture.output(eval_block(file, "^# PART C2: PROVISIONAL PRIMARY FAMILY", "^# PART D: CONTROL FUNCTION", env),
+                        eval_block(file, "^# PART C3: ROMANO-WOLF", "^# PART D1B: CF IV-POISSON, POISSON", env))
   list(env = env, out = out)
 }
 rn <- tryCatch(run_c2_on(dn, 199L), error = function(e) { cat("  error:", conditionMessage(e), "\n"); NULL })
@@ -120,15 +123,18 @@ if (!is.null(rn)) {
   top <- which.max(abs(rwn$t))
   check(rwn$p_rw[top] >= rwn$p_unadj[top], "(g) p_rw >= p_unadj (muni-clustered) for the top-ranked hypothesis")
 }
-# The sd(t*) assertion must fire when the draws are studentised two-way (old code)
+# The sd(t*) check must fire when the draws are studentised two-way (old code);
+# since the C-120 follow-up it is non-fatal: recorded in the status file, no stop
 lines01 <- readLines(f01)
 if (!any(grepl("cluster = ~boot_id)", lines01, fixed = TRUE))) {
   check(FALSE, "(h) 01 bootstrap uses cluster = ~boot_id (muni only)")
 } else {
   f01_bad <- file.path(new_base("c120bad"), "01_bad.R")
   writeLines(gsub("cluster = ~boot_id)", "cluster = ~boot_id + yq)", lines01, fixed = TRUE), f01_bad)
-  rb <- tryCatch({ run_c2_on(dn, 199L, f01_bad); "no error" }, error = function(e) conditionMessage(e))
-  check(grepl("sd\\(t\\*\\)", rb), sprintf("(h) two-way studentised draws stop with an sd(t*) message (got '%s')", substr(rb, 1, 120)))
+  rb <- tryCatch(run_c2_on(dn, 199L, f01_bad), error = function(e) conditionMessage(e))
+  sb <- if (is.list(rb)) fread(file.path(rb$env$OUT_DIR, "rw_primary_family_status.csv"))$status[1] else rb
+  check(is.list(rb) && grepl("^failed: .*sd\\(t\\*\\)", sb) && any(grepl("WARNING", rb$out)),
+        sprintf("(h) two-way studentised draws: no stop, status records the sd(t*) failure (got '%s')", substr(sb, 1, 120)))
 }
 # N6: PART D (headline CF bootstrap) sets its own seed, so its draws do not
 # depend on the RNG state left by PART C2 (i.e. on N_RW)
