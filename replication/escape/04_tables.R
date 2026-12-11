@@ -597,11 +597,11 @@ for (lab in c("tf", "ue")) {
 cat("\n--- TABLE 11C: START-YEAR SENSITIVITY ---\n")
 
 for (lab in c("tf", "ue")) {
-  for (est in c("rf", "iv")) {
+  for (est in c("rf", "ivtot")) {
     sy_mods <- list()
-    # Baseline (full sample): RF from 02 CHECK 9, IV from 01
+    # Baseline (full sample): RF from 02 CHECK 9, total-fire IV from 01
     for (form in c("count", "binary")) {
-      sy_mods[[paste0("base_", form)]] <- if (est == "rf") robust_models[[paste0("ufyq_rf_base_", form, "_", lab)]] else all_models[[paste0("iv_", form, "_", lab)]]
+      sy_mods[[paste0("base_", form)]] <- if (est == "rf") robust_models[[paste0("ufyq_rf_base_", form, "_", lab)]] else all_models[[paste0("iv_total_", form, "_", lab)]]
       for (start_yr in c(2014L, 2016L, 2019L)) {
         sy_mods[[paste0("start", start_yr, "_", form)]] <- robust_models[[paste0("start", start_yr, "_", est, "_", form, "_", lab)]]
       }
@@ -610,7 +610,7 @@ for (lab in c("tf", "ue")) {
     if (length(sy_mods) > 0) {
       et <- etable(sy_mods, tex = TRUE,
                    title = sprintf("Start-Year Sensitivity: %s, %s", toupper(lab),
-                                   if (est == "rf") "Reduced Form" else "IV (Escaped Area)"),
+                                   if (est == "rf") "Reduced Form" else "IV (Total Fire Area)"),
                    label = sprintf("tab:start_year_%s_%s", est, lab),
                    style.tex = style.tex("aer"),
                    fitstat = ~ n + r2,

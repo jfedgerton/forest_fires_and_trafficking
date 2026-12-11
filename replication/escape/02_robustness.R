@@ -622,8 +622,8 @@ cat("  uf^yq FE check done.\n")
 # CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) (C-107)
 # =============================================================================
 # The CAR snapshot is from 2026; later start years reduce the gap between the
-# fire and the property boundaries used to classify it. Same RF and IV as the
-# baseline (start year = first sample year), re-estimated on year >= start.
+# fire and the property boundaries used to classify it. Same RF and total-fire
+# IV as the baseline (start year = first sample year), re-estimated on year >= start.
 cat("\n--- CHECK 10: START-YEAR SENSITIVITY (2014 / 2016 / 2019) ---\n")
 
 for (start_yr in c(2014L, 2016L, 2019L)) {
@@ -642,15 +642,15 @@ for (start_yr in c(2014L, 2016L, 2019L)) {
               data = sub_dt, cluster = ~code_muni + yq),
         error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
 
-      robust_models[[paste0("start", start_yr, "_iv_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+      robust_models[[paste0("start", start_yr, "_ivtot_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
               data = sub_dt, cluster = ~code_muni + yq),
         error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
     }
   }
 }
 rm(sub_dt)
-start_print <- robust_models[grep("^start[0-9]{4}_(rf|iv)_count_", names(robust_models))]
+start_print <- robust_models[grep("^start[0-9]{4}_(rf|ivtot)_count_", names(robust_models))]
 start_print <- start_print[!sapply(start_print, is.null)]
 if (length(start_print) > 0) {
   cat("  Start-year sensitivity (count outcomes):\n")
