@@ -321,6 +321,67 @@ rm(muni_uncovered, sub_dt)
 cat("  Uncovered exclusion done.\n")
 
 # =============================================================================
+# CHECK 4B: RESTRICT TO CAR-COVERED MUNICIPALITIES (pre-determined coverage) (C-117)
+# =============================================================================
+# Coverage = share of municipal area under any CAR polygon (CAR area / muni
+# area), fixed in time and not built from realised fire, from
+# car_coverage_by_muni.csv (diagnostics/02_car_coverage.py on Roar). Keeps
+# municipalities with car_cov_share >= threshold; NA coverage (no CAR on disk
+# for the state) or a municipality missing from the file is not covered and is
+# excluded. Same IV models as CHECK 4.
+cat("\n--- CHECK 4B: CAR-COVERED MUNICIPALITIES (coverage threshold grid) ---\n")
+cov_file <- file.path(DIAG_DIR, "car_coverage_by_muni.csv")
+if (!file.exists(cov_file)) {
+  cat(sprintf("  SKIPPED: %s not found (produced by diagnostics/02_car_coverage.py on Roar). CAR-coverage check not run.\n", cov_file))
+} else {
+  car_cov <- fread(cov_file)
+  if (!all(c("code_muni", "car_cov_share") %in% names(car_cov))) {
+    stop(sprintf("%s lacks code_muni / car_cov_share columns", cov_file))
+  }
+  car_cov <- car_cov[, .(code_muni = as.integer(code_muni), car_cov_share = as.numeric(car_cov_share))]
+  if (anyNA(car_cov$code_muni)) stop("car_coverage_by_muni.csv has NA municipality codes")
+  if (anyDuplicated(car_cov$code_muni)) stop("car_coverage_by_muni.csv has duplicate municipality codes")
+  if (any(car_cov$car_cov_share < 0 | car_cov$car_cov_share > 1, na.rm = TRUE)) {
+    stop("car_coverage_by_muni.csv: car_cov_share outside [0, 1]")
+  }
+  sample_munis <- unique(merged_esc$code_muni)
+  cat(sprintf("  Sample munis found in coverage file: %d / %d (%.2f%%)\n",
+              sum(sample_munis %in% car_cov$code_muni), length(sample_munis),
+              100 * mean(sample_munis %in% car_cov$code_muni)))
+  cat(sprintf("  Sample munis with NA coverage (no CAR on disk): %d\n",
+              sum(sample_munis %in% car_cov[is.na(car_cov_share), code_muni])))
+
+  for (thresh in c(0.25, 0.50, 0.75)) {
+    keep_munis <- car_cov[!is.na(car_cov_share) & car_cov_share >= thresh, code_muni]
+    sub_dt <- merged_esc[code_muni %in% keep_munis]
+    pct_label <- sprintf("%d", as.integer(round(thresh * 100)))
+    cat(sprintf("  Coverage >= %s%%: keeping %d / %d munis (%d rows)\n",
+                pct_label, uniqueN(sub_dt$code_muni), length(sample_munis), nrow(sub_dt)))
+    if (nrow(sub_dt) == 0) {
+      cat(sprintf("  WARNING: no municipalities with coverage >= %s%%; models not run\n", pct_label))
+      next
+    }
+    for (i in seq_along(count_dvs)) {
+      dv_c <- count_dvs[i]
+      dv_b <- binary_dvs[i]
+      label <- sub("_count", "", dv_c)
+
+      robust_models[[paste0("car_cov", pct_label, "_iv_count_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+      robust_models[[paste0("car_cov", pct_label, "_iv_binary_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+              data = sub_dt, cluster = ~code_muni + yq),
+        error = function(e) { cat("  error:", e$message, "\n"); NULL })
+    }
+  }
+  rm(car_cov, sub_dt)
+  cat("  CAR-coverage check done.\n")
+}
+
+# =============================================================================
 # CHECK 5: STATE-QUARTER LEAVE-ONE-OUT CONTROL (not a spatial lag) (C-116)
 # =============================================================================
 # Mean escaped area of the OTHER municipalities in the same state and quarter,

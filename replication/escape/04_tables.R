@@ -433,6 +433,29 @@ if (length(excl_mods) > 0) {
 }
 
 # =============================================================================
+# TABLE 9B: ROBUSTNESS — CAR-COVERED MUNICIPALITIES (C-117)
+# =============================================================================
+cat("\n--- TABLE 9B: CAR-COVERED MUNICIPALITIES ---\n")
+
+carcov_names <- grep("^car_cov[0-9]+_", names(robust_models), value = TRUE)
+carcov_mods <- robust_models[carcov_names]
+carcov_mods <- carcov_mods[!sapply(carcov_mods, is.null)]
+
+if (length(carcov_mods) > 0) {
+  et <- etable(carcov_mods, tex = TRUE,
+               title = "Robustness: Municipalities with CAR Coverage Above a Threshold",
+               label = "tab:car_covered",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2 + ivwald1,
+               notes = paste("Sample restricted to municipalities whose share of area under CAR polygons",
+                             "(2026 snapshot; not based on fire) is at least 25%, 50% or 75%.",
+                             "IV: escaped area instrumented by VPD. Municipality and year-quarter FE."))
+  write_tex(et, "tab_car_covered.tex")
+} else {
+  cat("  No CAR-coverage models (car_coverage_by_muni.csv absent or fits failed); table skipped.\n")
+}
+
+# =============================================================================
 # TABLE 10: ROBUSTNESS — STATE-QUARTER LEAVE-ONE-OUT CONTROL; CONTIGUITY SLX (C-116)
 # =============================================================================
 cat("\n--- TABLE 10: STATE-QUARTER LEAVE-ONE-OUT CONTROL ---\n")
