@@ -403,7 +403,7 @@ if (length(contained_mods) > 0) {
 }
 
 # =============================================================================
-# TABLE 8B: PLACEBOS (C-102): P-a lead, P-b lagged outcome, P-c permutation
+# TABLE 8B: PLACEBOS (C-102): P-a lead, P-b lagged outcome; P-c inference check
 # =============================================================================
 cat("\n--- TABLE 8B: PLACEBOS ---\n")
 
@@ -420,8 +420,8 @@ if (length(timing_mods) > 0) {
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"),
                notes = paste("P-a: outcome at t on VPD at t and t+1; fails if the lead is significant with",
-                             "at least half the contemporaneous magnitude. P-b: outcome at t-1 on VPD at t;",
-                             "fails if significant. Reduced forms (no IV)."))
+                             "at least half the contemporaneous magnitude. P-b: outcome at t-1 on VPD at t,",
+                             "controlling for VPD at t-1; fails if VPD at t is significant. Reduced forms (no IV)."))
   write_tex(et, "tab_placebo_timing.tex")
 }
 
@@ -432,7 +432,7 @@ if (file.exists(perm_file)) {
     "\\begin{table}[htbp]",
     "\\centering",
     "\\begin{threeparttable}",
-    "\\caption{Placebo P-c: State $\\times$ Year Block Permutation of VPD}",
+    "\\caption{Inference Check (State-Year Permutation of VPD): Reduced Form}",
     "\\label{tab:placebo_permutation}",
     "\\begin{tabular}{llccc}",
     "\\toprule",
@@ -441,7 +441,7 @@ if (file.exists(perm_file)) {
   for (r in seq_len(nrow(perm))) {
     tex_lines <- c(tex_lines, sprintf("%s & %s & %.3f & %d / %d & %.4f \\\\",
       gsub("_", "\\\\_", perm$dv[r]),
-      if (perm$statistic[r] == "rf") "Reduced form" else "Total-fire IV",
+      if (perm$statistic[r] == "rf") "Reduced form" else stop("placebo_permutation.csv: unexpected statistic; rerun 02_robustness.R"),
       perm$t_obs[r], perm$n_valid[r], perm$n_perm[r], perm$p_perm[r]))
   }
   tex_lines <- c(tex_lines,
@@ -449,9 +449,10 @@ if (file.exists(perm_file)) {
     "\\end{tabular}",
     "\\begin{tablenotes}[flushleft]",
     "\\small",
-    "\\item \\textit{Notes:} Within each state, years of residualised VPD (municipality and",
-    "year-quarter FE removed) are permuted as 4-quarter blocks, identically for all municipalities",
-    "in the state. Statistic: two-way clustered $t$. $p = (1 + \\#\\{|t^*| \\geq |t|\\})/(1 + B)$. Seed 123.",
+    "\\item \\textit{Notes:} An inference check, not a placebo. Each draw permutes the years of",
+    "residualised VPD (municipality and year-quarter FE removed) as 4-quarter blocks, with the",
+    "same permutation for all states and municipalities. Statistic: two-way clustered $t$ of the reduced form.",
+    "$p = (1 + \\#\\{|t^*| \\geq |t|\\})/(1 + B)$. Seed 123.",
     "\\end{tablenotes}",
     "\\end{threeparttable}",
     "\\end{table}")

@@ -1,6 +1,9 @@
 # C-102: the contained-fire IV is relabelled (not a placebo), and three placebos
 # are added: P-a lead VPD, P-b lagged-outcome timing, P-c state x year block
-# permutation. Synthetic data, seed 123; N_PERM reduced for speed.
+# permutation. Round 2: P-b adds a VPD(t-1) control; P-c applies ONE common
+# year permutation to all states, reports the RF t only (no IV-t), is labelled
+# an inference check (not a placebo) and logs nobs per draw.
+# Synthetic data, seed 123; N_PERM reduced for speed.
 args_all <- commandArgs(trailingOnly = FALSE)
 test_dir <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args_all, value = TRUE))))
 source(file.path(test_dir, "helper_synth.R"))
@@ -50,6 +53,12 @@ chk <- merge(m[, .(code_muni, year, quarter, tf_count_lag1)], prv,
              by.x = c("code_muni", "year", "quarter"), by.y = c("code_muni", "y_next", "q_next"), all.x = TRUE)
 check(isTRUE(all.equal(chk$tf_count_lag1, chk$tf_prev)) && sum(is.na(chk$tf_count_lag1)) == uniqueN(me0$code_muni),
       "(2b) outcome lag = outcome at t-1 of same muni; NA only in each muni's first quarter")
+prv_v <- me0[, .(code_muni, y_next = fifelse(quarter == 4L, year + 1L, year),
+                 q_next = fifelse(quarter == 4L, 1L, quarter + 1L), v_prev = vpd_max_q)]
+chk <- merge(m[, .SD, .SDcols = intersect(c("code_muni", "year", "quarter", "vpd_lag1"), names(m))], prv_v,
+             by.x = c("code_muni", "year", "quarter"), by.y = c("code_muni", "y_next", "q_next"), all.x = TRUE)
+check("vpd_lag1" %in% names(chk) && isTRUE(all.equal(chk$vpd_lag1, chk$v_prev)),
+      "(2c) VPD lag (P-b control) = VPD at t-1 of same muni, NA otherwise")
 
 # (3) Full CHECK 3 + 3B with a planted reduced-form effect of VPD_t only
 #     (the helper's synthetic RF is weak, t ~ 0.6). A feols wrapper records the
@@ -72,10 +81,13 @@ check(all(pt[placebo == "P-a lead VPD(t+1)", n_obs] == n_lead_hand),
       sprintf("(3c) P-a N = rows with a t+1 observation (%d)", n_lead_hand))
 check(all(pt[placebo == "P-a lead VPD(t+1)" & form == "count", flag] == "pass"),
       "(3d) no planted lead effect -> P-a passes (count, TF and UE)")
+mb <- env$robust_models$placebo_lagdv_count_tf
+check(!is.null(mb) && setequal(names(coef(mb)), c("vpd_max_q", "vpd_lag1")),
+      "(3d2) P-b: outcome(t-1) on VPD(t) with a VPD(t-1) control")
 
 # Permutation structure: within each state, one source year per target year,
 # same for all munis and quarters; source years are a permutation of the years
-perm_ok <- TRUE
+perm_ok <- TRUE; perm_common <- TRUE; src_first <- NULL
 draws <- Filter(function(d) !isTRUE(all.equal(d$vpd_perm, d$vpd_resid)), captured)
 check(length(draws) >= 2, sprintf("(3e) captured %d permuted draws", length(draws)))
 for (d in draws) {
@@ -94,12 +106,17 @@ for (d in draws) {
       src_of <- c(src_of, cand)
     }
     if (anyNA(src_of) || !identical(sort(src_of), yrs)) perm_ok <- FALSE
+    if (!exists("src_first") || is.null(src_first)) src_first <- src_of
+    else if (!identical(src_of, src_first)) perm_common <- FALSE
   }
+  src_first <- NULL
 }
 check(perm_ok, "(3f) each permuted draw maps whole state-year 4-quarter blocks to a permutation of years")
+check(perm_common, "(3f2) the same year permutation is applied to every state")
 
 ps <- fread(file.path(env$OUT_DIR, "placebo_permutation.csv"))
-check(nrow(ps) == 8 && all(ps$n_valid == 99L), "(3g) 8 permutation p-values (4 DVs x RF/IV), 99 valid draws each")
+check(nrow(ps) == 4 && all(ps$statistic == "rf") && all(ps$n_valid == 99L),
+      "(3g) 4 permutation p-values (4 DVs, RF only; no IV-t), 99 valid draws each")
 rf_hand <- feols(tf_count ~ vpd_max_q | code_muni + yq, data = me_rf, cluster = ~code_muni + yq)
 check(isTRUE(all.equal(ps[dv == "tf_count" & statistic == "rf", t_obs], unname(tstat(rf_hand)["vpd_max_q"]))),
       "(3h) observed RF t equals t of outcome on raw VPD (FWL)")
@@ -108,7 +125,10 @@ check(ps[dv == "tf_count" & statistic == "rf", p_perm] <= 0.05,
 dr <- readRDS(file.path(env$OUT_DIR, "placebo_permutation_draws.rds"))
 p_hand <- (1 + sum(abs(dr$t_rf[, "ue_binary"]) >= abs(dr$t_obs_rf[["ue_binary"]]))) / 100
 check(isTRUE(all.equal(ps[dv == "ue_binary" & statistic == "rf", p_perm], p_hand)), "(3j) p = (1 + #|t*|>=|t|)/(1+B) from saved draws")
-check(!any(c("vpd_lead1", "vpd_resid", "t_index", "tf_count_lag1") %in% names(env$merged_esc)),
+check(!is.null(dr$nobs) && length(dr$nobs) == 99L && all(dr$nobs == nrow(me_rf)) && any(grepl("nobs", out3)),
+      "(3j2) nobs per draw saved and logged (balanced synthetic panel: every draw uses all rows)")
+check(any(grepl("inference check", out3, ignore.case = TRUE)), "(3j3) log labels P-c an inference check")
+check(!any(c("vpd_lead1", "vpd_lag1", "vpd_resid", "t_index", "tf_count_lag1") %in% names(env$merged_esc)),
       "(3k) helper columns removed from merged_esc")
 
 # (4) Null outcome (independent of VPD): permutation p not small
@@ -138,6 +158,7 @@ env4 <- new.env(); env4$OUT_DIR <- env$OUT_DIR
 env4$tab_dir <- file.path(env4$OUT_DIR, "tables"); dir.create(env4$tab_dir, showWarnings = FALSE)
 env4$write_tex <- function(et, filename) writeLines(et, file.path(env4$tab_dir, filename))
 env4$robust_models <- env$robust_models
+if (exists("prep_04_env")) prep_04_env(env4)
 eval_block(f04, "^# TABLE 8: CONTAINED", "^# TABLE 9:", env4)
 t8 <- readLines(file.path(env4$tab_dir, "tab_contained_check.tex"))
 check(any(grepl("Not a Placebo", t8)) && !file.exists(file.path(env4$tab_dir, "tab_placebo_contained.tex")),
@@ -145,4 +166,8 @@ check(any(grepl("Not a Placebo", t8)) && !file.exists(file.path(env4$tab_dir, "t
 check(file.exists(file.path(env4$tab_dir, "tab_placebo_timing.tex")) &&
         any(grepl("Permutation", readLines(file.path(env4$tab_dir, "tab_placebo_permutation.tex")))),
       "(6b) timing-placebo and permutation tables written")
+tp <- readLines(file.path(env4$tab_dir, "tab_placebo_permutation.tex"))
+check(any(grepl("Inference Check", tp)) && !any(grepl("Placebo P-c", tp)) && !any(grepl("Total-fire IV", tp)) &&
+        any(grepl("same", tp) & grepl("all states", tp)),
+      "(6c) permutation table: 'Inference Check', RF only, common permutation across states noted")
 finish("test_C102")

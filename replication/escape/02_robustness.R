@@ -154,10 +154,10 @@ for (i in seq_along(count_dvs)) {
 cat("  Contained-fire rescaling check done (not a placebo).\n")
 
 # =============================================================================
-# CHECK 3B: PLACEBOS (C-102): P-a lead, P-b lagged-outcome timing,
-#           P-c state x year block permutation
+# CHECK 3B: PLACEBOS (C-102): P-a lead, P-b lagged-outcome timing;
+#           P-c state-year permutation (an inference check, not a placebo)
 # =============================================================================
-cat("\n--- CHECK 3B: PLACEBOS (P-a lead VPD, P-b lagged outcome, P-c block permutation) ---\n")
+cat("\n--- CHECK 3B: PLACEBOS (P-a lead VPD, P-b lagged outcome) AND P-c INFERENCE CHECK (state-year permutation) ---\n")
 
 # Consecutive quarter index; (code_muni, year, quarter) is unique (asserted in master.R)
 merged_esc[, t_index := year * 4L + quarter]
@@ -170,7 +170,12 @@ rm(lead_src)
 cat(sprintf("  P-a: rows with VPD lead available: %d / %d\n",
             sum(!is.na(merged_esc$vpd_lead1)), nrow(merged_esc)))
 
-# P-b: outcome at t-1 of the same municipality (NA if t-1 is not in the sample)
+# P-b: outcome at t-1 of the same municipality (NA if t-1 is not in the sample),
+# with VPD at t-1 as a control (round 2)
+merged_esc[, vpd_lag1 := NA_real_]
+lagv_src <- merged_esc[, .(code_muni, t_index = t_index + 1L, src_vpd = vpd_max_q)]
+merged_esc[lagv_src, vpd_lag1 := i.src_vpd, on = .(code_muni, t_index)]
+rm(lagv_src)
 placebo_lag_dvs <- c(count_dvs, binary_dvs)
 for (v in placebo_lag_dvs) {
   lag_col <- paste0(v, "_lag1")
@@ -208,10 +213,11 @@ for (i in seq_along(count_dvs)) {
         n_obs = nobs(m), flag = flag))
     }
 
-    # P-b: outcome_{t-1} ~ vpd_t. VPD at t cannot cause rescues at t-1.
+    # P-b: outcome_{t-1} ~ vpd_t + vpd_{t-1}. VPD at t cannot cause rescues at
+    # t-1; the VPD(t-1) control removes the path through serially correlated VPD.
     nm_b <- paste0("placebo_lagdv_", form, "_", label)
     robust_models[[nm_b]] <- tryCatch(
-      feols(as.formula(paste0(dv, "_lag1 ~ vpd_max_q | code_muni + yq")),
+      feols(as.formula(paste0(dv, "_lag1 ~ vpd_max_q + vpd_lag1 | code_muni + yq")),
             data = merged_esc, cluster = ~code_muni + yq),
       error = function(e) { cat("  P-b error:", e$message, "\n"); NULL })
     m <- robust_models[[nm_b]]
@@ -219,7 +225,7 @@ for (i in seq_along(count_dvs)) {
       b1 <- coef(m)["vpd_max_q"]; p1 <- pvalue(m)["vpd_max_q"]
       flag <- if (p1 < 0.05) "FAIL" else "pass"
       placebo_timing <- rbind(placebo_timing, data.table(
-        placebo = "P-b outcome(t-1) on VPD(t)", dv = label, form = form,
+        placebo = "P-b outcome(t-1) on VPD(t), VPD(t-1) control", dv = label, form = form,
         coef_vpd_t = NA_real_, p_vpd_t = NA_real_, coef_placebo = b1, p_placebo = p1,
         n_obs = nobs(m), flag = flag))
     }
@@ -234,20 +240,19 @@ if (nrow(placebo_timing) < n_timing_expected) {
 }
 fwrite(placebo_timing, file.path(OUT_DIR, "placebo_timing.csv"))
 
-# P-c: state x year block permutation of residualised VPD (robustness plan R8).
-# Residualise VPD on municipality + year-quarter FE. Within each state, permute
-# which year's 4-quarter block of residualised VPD goes with which year; the
-# same permutation applies to every municipality in the state. This keeps
-# spatial correlation, seasonality and within-year serial structure.
-# Primary statistic: two-way clustered t of the reduced form (outcome on
-# residualised VPD). Secondary: t of the total-fire IV.
+# P-c: INFERENCE CHECK (state-year permutation), not a placebo (round 2).
+# Residualise VPD on municipality + year-quarter FE. Draw ONE permutation of
+# the sample years per draw and apply it to every state and municipality: the
+# 4-quarter block of residualised VPD from source year pi(y) is assigned to
+# year y. Rows whose source (municipality, year, quarter) is not in the sample
+# get NA and drop; nobs is logged per draw. Statistic: two-way clustered t of
+# the reduced form (outcome on permuted residualised VPD); no IV statistic.
 # p = (1 + #{|t*| >= |t_obs|}) / (1 + B).
-# Expected cost on Roar: 2 multi-outcome fits per draw on ~290k rows,
-# about 2-4 s per draw single-threaded, so B = 2000 takes about 1.5-2.5 h.
+# Expected cost on Roar: 1 multi-outcome fit per draw on ~290k rows, about
+# 1-2 s per draw single-threaded, so B = 2000 takes about 0.5-1.2 h.
+cat("  P-c: inference check (state-year permutation; one common year permutation for all states), RF t only\n")
 perm_dvs <- c(count_dvs, binary_dvs)
 perm_fml_rf <- as.formula(paste0("c(", paste(perm_dvs, collapse = ", "), ") ~ vpd_perm | code_muni + yq"))
-perm_fml_iv <- as.formula(paste0("c(", paste(perm_dvs, collapse = ", "),
-                                 ") ~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_perm"))
 
 merged_esc[, vpd_resid := as.numeric(demean(merged_esc$vpd_max_q, merged_esc[, .(code_muni, yq)]))]
 perm_lookup <- merged_esc[, .(code_muni, src_year = year, quarter, src_vpd = vpd_resid)]
@@ -255,73 +260,64 @@ perm_lookup <- merged_esc[, .(code_muni, src_year = year, quarter, src_vpd = vpd
 # Observed statistics (unpermuted residualised VPD; equals the VPD reduced form by FWL)
 merged_esc[, vpd_perm := vpd_resid]
 obs_rf <- coeftable(feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq))
-obs_iv <- coeftable(feols(perm_fml_iv, data = merged_esc, cluster = ~code_muni + yq))
-stopifnot(nrow(obs_rf) == length(perm_dvs), nrow(obs_iv) == length(perm_dvs))
+stopifnot(nrow(obs_rf) == length(perm_dvs))
 t_obs_rf <- setNames(obs_rf[["t value"]], obs_rf$lhs)[perm_dvs]
-t_obs_iv <- setNames(obs_iv[["t value"]], obs_iv$lhs)[perm_dvs]
 
-years_by_state <- merged_esc[, .(n_years = uniqueN(year)), by = state_code]
-cat(sprintf("  P-c: B = %d, years per state: min %d, max %d\n", N_PERM,
-            min(years_by_state$n_years), max(years_by_state$n_years)))
-if (min(years_by_state$n_years) < 2) stop("P-c: a state has fewer than 2 years; block permutation impossible")
+perm_years <- sort(unique(merged_esc$year))
+cat(sprintf("  P-c: B = %d, years permuted: %d (%d-%d)\n", N_PERM, length(perm_years), min(perm_years), max(perm_years)))
+if (length(perm_years) < 2) stop("P-c: fewer than 2 sample years; year permutation impossible")
 
 perm_t_rf <- matrix(NA_real_, nrow = N_PERM, ncol = length(perm_dvs), dimnames = list(NULL, perm_dvs))
-perm_t_iv <- matrix(NA_real_, nrow = N_PERM, ncol = length(perm_dvs), dimnames = list(NULL, perm_dvs))
+perm_nobs <- rep(NA_integer_, N_PERM)
 perm_fail_msgs <- character(0)
-perm_states <- sort(unique(merged_esc$state_code))
 
 set.seed(123)
 for (b in seq_len(N_PERM)) {
-  # Year permutation within each state
-  perm_map <- data.table(state_code = integer(), year = integer(), src_year = integer())
-  for (st in perm_states) {
-    yrs <- sort(unique(merged_esc[state_code == st, year]))
-    src <- if (length(yrs) > 1) sample(yrs) else yrs
-    perm_map <- rbind(perm_map, data.table(state_code = st, year = yrs, src_year = src))
-  }
+  # One year permutation, common to all states
+  perm_map <- data.table(year = perm_years, src_year = sample(perm_years))
   merged_esc[, src_year := NA_integer_]
-  merged_esc[perm_map, src_year := i.src_year, on = .(state_code, year)]
+  merged_esc[perm_map, src_year := i.src_year, on = .(year)]
   merged_esc[, vpd_perm := NA_real_]
   merged_esc[perm_lookup, vpd_perm := i.src_vpd, on = .(code_muni, src_year, quarter)]
 
   tryCatch({
-    ct_rf <- coeftable(feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq))
+    fit_rf <- feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq)
+    ct_rf <- coeftable(fit_rf)
     perm_t_rf[b, ] <- setNames(ct_rf[["t value"]], ct_rf$lhs)[perm_dvs]
-    ct_iv <- coeftable(feols(perm_fml_iv, data = merged_esc, cluster = ~code_muni + yq))
-    perm_t_iv[b, ] <- setNames(ct_iv[["t value"]], ct_iv$lhs)[perm_dvs]
+    perm_nobs[b] <- as.integer(nobs(fit_rf[[1]]))
   }, error = function(e) {
     perm_fail_msgs <<- c(perm_fail_msgs, conditionMessage(e))
   })
   if (b %% 250 == 0) cat(sprintf("    permutation %d / %d\n", b, N_PERM))
 }
 merged_esc[, c("src_year", "vpd_perm") := NULL]
+cat(sprintf("  P-c nobs per draw: min %s, median %s, max %s (sample rows %d)\n",
+            min(perm_nobs, na.rm = TRUE), stats::median(perm_nobs, na.rm = TRUE), max(perm_nobs, na.rm = TRUE), nrow(merged_esc)))
 
 perm_summary <- data.table(dv = character(), statistic = character(), t_obs = numeric(),
                            n_valid = integer(), n_perm = integer(), p_perm = numeric())
 for (v in perm_dvs) {
-  for (stat in c("rf", "iv_total")) {
-    tt <- if (stat == "rf") perm_t_rf[, v] else perm_t_iv[, v]
-    t0 <- if (stat == "rf") t_obs_rf[[v]] else t_obs_iv[[v]]
-    ok <- !is.na(tt)
-    perm_summary <- rbind(perm_summary, data.table(
-      dv = v, statistic = stat, t_obs = t0, n_valid = sum(ok), n_perm = N_PERM,
-      p_perm = (1 + sum(abs(tt[ok]) >= abs(t0))) / (1 + sum(ok))))
-  }
+  tt <- perm_t_rf[, v]
+  t0 <- t_obs_rf[[v]]
+  ok <- !is.na(tt)
+  perm_summary <- rbind(perm_summary, data.table(
+    dv = v, statistic = "rf", t_obs = t0, n_valid = sum(ok), n_perm = N_PERM,
+    p_perm = (1 + sum(abs(tt[ok]) >= abs(t0))) / (1 + sum(ok))))
 }
-cat("  P-c permutation p-values (two-sided, studentised):\n")
+cat("  P-c inference check (state-year permutation) p-values (two-sided, studentised RF):\n")
 print(perm_summary)
 if (length(perm_fail_msgs) > 0) {
   cat(sprintf("  Permutation fit failures: %d\n", length(perm_fail_msgs)))
   print(table(perm_fail_msgs))
 }
-saveRDS(list(t_rf = perm_t_rf, t_iv = perm_t_iv, t_obs_rf = t_obs_rf, t_obs_iv = t_obs_iv,
+saveRDS(list(t_rf = perm_t_rf, t_obs_rf = t_obs_rf, nobs = perm_nobs,
              fail_messages = perm_fail_msgs, seed = 123L),
         file.path(OUT_DIR, "placebo_permutation_draws.rds"))
 fwrite(perm_summary, file.path(OUT_DIR, "placebo_permutation.csv"))
 if (min(perm_summary$n_valid) < 0.95 * N_PERM) {
   stop(sprintf("P-c permutation: only %d / %d valid draws (< 95%%)", min(perm_summary$n_valid), N_PERM))
 }
-merged_esc[, c("t_index", "vpd_lead1", "vpd_resid", paste0(placebo_lag_dvs, "_lag1")) := NULL]
+merged_esc[, c("t_index", "vpd_lead1", "vpd_lag1", "vpd_resid", paste0(placebo_lag_dvs, "_lag1")) := NULL]
 rm(perm_lookup)
 cat("  Placebos done.\n")
 
