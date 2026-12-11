@@ -34,11 +34,22 @@ run_d <- function(me, nb = 60L, nbs = 150L) {
       env$draw_rows[[length(env$draw_rows) + 1]] <- copy(data[, .(boot_id, state_code, code_muni, yq)])
     fixest::feols(fml, data = data, ...)
   }
+  # Record the municipality order of each bootstrap draw seen by fepois (PART D
+  # second stage; PART D1B first stage) to check D1B reuses PART D's draws
+  env$fep_draws <- list(D = list(), D1B = list())
+  env$fepois <- function(fml, data, ...) {
+    if ("boot_id" %in% names(data) && !("state_code" %in% names(data))) {
+      key <- if ("resid_fs" %in% names(data)) "D" else if (!("resid_ppmlfs" %in% names(data))) "D1B" else ""
+      if (key != "") env$fep_draws[[key]][[length(env$fep_draws[[key]]) + 1]] <- data$code_muni
+    }
+    fixest::fepois(fml, data = data, ...)
+  }
   env$DATA_MD5 <- "test"
   if (exists("prep_01_env")) prep_01_env(env)
   set.seed(123)
   res <- tryCatch({ out <- capture.output({
                       eval_block(f01, "^# PART D: CONTROL FUNCTION", "^# PART E: HORSE RACE", env)
+                      eval_block(f01, "^# PART D1B: CF IV-POISSON, POISSON", "^# PART D2: CF IV-POISSON, STATE-BLOCK", env)
                       eval_block(f01, "^# PART D2: CF IV-POISSON, STATE-BLOCK", "01_analysis.R complete", env) }); "ok" },
                   error = function(e) conditionMessage(e))
   env$res <- res; env$out <- if (exists("out")) out else character(0)
@@ -75,18 +86,23 @@ check(lo < 0.3 && hi > 0.3, sprintf("(5) state-block 95%% percentile CI [%.3f, %
 check(any(grepl(sprintf("[%.6e, %.6e]", lo, hi), out, fixed = TRUE)),
       "(6) logged state-block CI equals hand type-7 percentile")
 
-# (10) Poisson first-stage CF variant: bootstrapped in the same municipality draws
-bm <- readRDS(file.path(env$OUT_DIR, "cf_bootstrap_results.rds"))$tf
-check(all(c("escaped_area_km2_ppmlfs", "resid_ppmlfs") %in% colnames(bm)) && !is.null(attr(bm, "n_valid_ppmlfs")) &&
-        identical(attr(bm, "n_valid_ppmlfs"), as.integer(sum(!is.na(bm[, "escaped_area_km2_ppmlfs"])))),
-      "(10a) muni bootstrap stores the PPML-first-stage variant with its own n_valid")
-mp <- env$all_models$cf_poisson_ppmlfs_tf
+# (10) Poisson first-stage CF variant (PART D1B, after the headline save; round 3)
+pf <- file.path(env$OUT_DIR, "cf_ppmlfs_results.rds")
+pr <- if (file.exists(pf)) readRDS(pf) else NULL
+check(!is.null(pr) && identical(pr$tf$status, "ok") && all(c("escaped_area_km2", "resid_ppmlfs") %in% colnames(pr$tf$bmat)) &&
+        identical(pr$tf$n_valid, as.integer(sum(!is.na(pr$tf$bmat[, "escaped_area_km2"])))) &&
+        ncol(readRDS(file.path(env$OUT_DIR, "cf_bootstrap_results.rds"))$tf) == 2L,
+      "(10a) cf_ppmlfs_results.rds stores the PPML-first-stage variant with its own n_valid (headline bmat 2 columns)")
+check(length(env$fep_draws$D) == 2L * 60L && length(env$fep_draws$D1B) == 2L * 60L &&
+        identical(env$fep_draws$D, env$fep_draws$D1B),
+      "(10c) D1B reuses PART D's municipality draws (same rows, same order, all 120 draws)")
+mp <- if (!is.null(pr)) pr$tf else NULL
 # Independent: PPML first stage by glm with dummies, generalized residual y - fitted
 dd <- as.data.frame(me)
 g_fs <- glm(escaped_area_km2 ~ vpd_max_q + factor(code_muni) + factor(yq), family = quasipoisson(), data = dd)
 dd$gres <- dd$escaped_area_km2 - fitted(g_fs)
 cf_hand <- fixest::fepois(tf_count ~ escaped_area_km2 + gres | code_muni + yq, data = dd)
-check(!is.null(mp) && isTRUE(all.equal(unname(coef(mp)["escaped_area_km2"]), unname(coef(cf_hand)["escaped_area_km2"]), tolerance = 1e-5)),
+check(!is.null(mp) && isTRUE(all.equal(unname(mp$coef["escaped_area_km2"]), unname(coef(cf_hand)["escaped_area_km2"]), tolerance = 1e-5)),
       "(10b) full-sample PPML-first-stage CF equals glm first stage + generalized residual by hand")
 # (11) D2 sets seed 123 itself: same state-block draws whatever the prior RNG state
 env_a <- new.env(); env_b <- new.env()
@@ -106,8 +122,29 @@ env4$all_models <- env$all_models
 if (exists("prep_04_env")) prep_04_env(env4)
 eval_block(f04, "^# TABLE 5: CF IV-POISSON", "^# TABLE 6: HORSE RACE", env4)
 tl <- readLines(file.path(env4$tab_dir, "tab_cf_poisson.tex"))
-check(any(grepl("Poisson first stage", tl)) && any(grepl(sprintf("%.4f", coef(mp)["escaped_area_km2"]), tl, fixed = TRUE)),
+check(any(grepl("Poisson first stage", tl)) && any(grepl(sprintf("%.4f", mp$coef["escaped_area_km2"]), tl, fixed = TRUE)),
       "(13a) CF table reports the Poisson-first-stage variant")
+# (16) N for every CF row. Independent PPML N: iteratively drop municipalities and
+# year-quarters whose escaped area (first stage) or outcome (second stage) is all zero
+nd <- as.data.table(dd)[, .(code_muni, yq, escaped_area_km2, tf_count)]
+repeat {
+  n0 <- nrow(nd)
+  nd <- nd[code_muni %in% nd[, sum(escaped_area_km2), by = code_muni][V1 > 0, code_muni] &
+             yq %in% nd[, sum(escaped_area_km2), by = yq][V1 > 0, yq]]
+  if (nrow(nd) == n0) break
+}
+repeat {
+  n0 <- nrow(nd)
+  nd <- nd[code_muni %in% nd[, sum(tf_count), by = code_muni][V1 > 0, code_muni] &
+             yq %in% nd[, sum(tf_count), by = yq][V1 > 0, yq]]
+  if (nrow(nd) == n0) break
+}
+check(any(grepl(sprintf("N (Poisson first stage; ever-escaped municipalities) & %s", format(nrow(nd), big.mark = ",")), tl, fixed = TRUE)),
+      sprintf("(16a) CF table: PPML-first-stage N equals hand count %d", nrow(nd)))
+n_head <- nobs(fixest::fepois(tf_count ~ escaped_area_km2 | code_muni + yq, data = me))
+check(any(grepl(sprintf("N (OLS first stage, headline) & %s", format(n_head, big.mark = ",")), tl, fixed = TRUE)),
+      sprintf("(16b) CF table: headline N row (%d)", n_head))
+check(any(grepl("ever-escaped", tl)), "(16c) CF table note: PPML-first-stage row on ever-escaped municipalities only")
 check(any(grepl("few clusters", tl, ignore.case = TRUE)) && any(grepl("27", tl)),
       "(13b) CF table note: few-cluster (about 27 states) caveat for state-block percentile CIs")
 check(any(grepl("state-block bootstrap", tl)) && any(grepl("municipality bootstrap (headline)", tl, fixed = TRUE)) &&
@@ -136,4 +173,54 @@ check(file.exists(am3) && !is.null(readRDS(am3)$cf_poisson_tf) && !is.null(readR
       "(14b) all_models.rds (with CF and horse race) and headline CF results saved before D2 stops")
 check(file.exists(file.path(env3$OUT_DIR, "cf_bootstrap_state_failed_draws.rds")),
       "(12) states of failed state-block draws saved (cf_bootstrap_state_failed_draws.rds)")
+check(file.exists(file.path(env3$OUT_DIR, "cf_ppmlfs_results.rds")),
+      "(14c) PPML-first-stage variant saved before D2 stops")
+
+# (17) PPML first-stage failures are recorded and not fatal; 04 prints "not available (see log)"
+
+env5 <- local({
+  e <- new.env()
+  e$merged_esc <- copy(me); e$count_dvs <- r$objs$count_dvs; e$binary_dvs <- r$objs$binary_dvs
+  e$all_models <- list(); e$N_BOOT <- 10L; e$OUT_DIR <- new_base("c113fail"); e$DATA_MD5 <- "test"
+  e$fepois <- function(fml, data, ...) {
+    if (identical(deparse(fml[[2]]), "escaped_area_km2")) stop("injected PPML first-stage failure")
+    fixest::fepois(fml, data = data, ...)
+  }
+  prep_01_env(e)
+  e$res <- tryCatch({ e$out <- capture.output({
+    eval_block(f01, "^# PART D: CONTROL FUNCTION", "^# PART E: HORSE RACE", e)
+    eval_block(f01, "^# PART D1B: CF IV-POISSON, POISSON", "^# PART D2: CF IV-POISSON, STATE-BLOCK", e) }); "ok" },
+    error = function(err) conditionMessage(err))
+  e
+})
+check(env5$res == "ok", sprintf("(17a) D1B with every PPML first stage failing does not stop (%s)", env5$res))
+ff <- file.path(env5$OUT_DIR, "cf_ppmlfs_failures.csv")
+fl <- if (file.exists(ff)) fread(ff) else NULL
+check(!is.null(fl) && all(c("bootstrap draw", "valid draws", "full sample") %in% fl$stage) && any(grepl("injected", fl$error)),
+      "(17b) failures recorded in cf_ppmlfs_failures.csv (draws, valid-draw shortfall, full sample)")
+check(any(grepl("WARNING: Poisson first-stage variant (tf) not available", env5$out, fixed = TRUE)), "(17c) failure logged")
+run_t5 <- function(od, am) {
+  e4 <- new.env(); e4$OUT_DIR <- od
+  e4$tab_dir <- file.path(od, "tables"); dir.create(e4$tab_dir, showWarnings = FALSE)
+  e4$write_tex <- function(et, filename) writeLines(et, file.path(e4$tab_dir, filename))
+  e4$all_models <- am
+  # D2 not run here: borrow the state-block results file from the main run
+  if (!file.exists(file.path(od, "cf_bootstrap_state_results.rds")))
+    file.copy(file.path(env$OUT_DIR, "cf_bootstrap_state_results.rds"), od)
+  prep_04_env(e4)
+  res <- tryCatch({ capture.output(eval_block(f04, "^# TABLE 5: CF IV-POISSON", "^# TABLE 6: HORSE RACE", e4)); "ok" },
+                  error = function(err) conditionMessage(err))
+  list(res = res, tl = if (file.exists(file.path(e4$tab_dir, "tab_cf_poisson.tex"))) readLines(file.path(e4$tab_dir, "tab_cf_poisson.tex")) else character(0))
+}
+t5 <- run_t5(env5$OUT_DIR, env5$all_models)
+check(t5$res == "ok" && any(grepl("not available (see log)", t5$tl, fixed = TRUE)),
+      sprintf("(17d) 04 Table 5 prints 'not available (see log)' for a failed variant (%s)", t5$res))
+od6 <- new_base("c113nofile")
+for (f in c("cf_bootstrap_results.rds", "cf_bootstrap_state_results.rds")) file.copy(file.path(env$OUT_DIR, f), od6)
+t6 <- run_t5(od6, env$all_models)
+check(t6$res == "ok" && any(grepl("not available (see log)", t6$tl, fixed = TRUE)),
+      sprintf("(17e) 04 Table 5 without cf_ppmlfs_results.rds: 'not available (see log)', no stop (%s)", t6$res))
+am7 <- env$all_models; am7$cf_poisson_ue <- NULL
+t7 <- run_t5(od6, am7)
+check(grepl("no cf_poisson_ue", t7$res), sprintf("(17f) 04 still stops when the headline cf_poisson is missing (%s)", substr(t7$res, 1, 70)))
 finish("test_C113")

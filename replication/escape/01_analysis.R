@@ -319,15 +319,13 @@ for (i in seq_along(count_dvs)) {
 
   cat(sprintf("\n  CF-Poisson: %s (%d bootstraps)\n", toupper(label), N_BOOT))
 
-  # Bootstrap coefficient storage. Columns 3-4: CF variant with a Poisson (PPML)
-  # first stage of escaped area on VPD + FE and the generalized residual
-  # y - exp(xb) in the second stage (C-113, round 2), fitted on the same draws.
-  bmat <- matrix(NA_real_, nrow = N_BOOT, ncol = 4,
-                 dimnames = list(NULL, c("escaped_area_km2", "resid_fs", "escaped_area_km2_ppmlfs", "resid_ppmlfs")))
+  # Bootstrap coefficient storage. The Poisson (PPML) first-stage variant runs
+  # in PART D1B, after all_models.rds is saved, on the same draws (round 3).
+  bmat <- matrix(NA_real_, nrow = N_BOOT, ncol = 2,
+                 dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
 
   munis <- unique(merged_esc$code_muni)
   boot_fail_msgs <- character(0)
-  boot_fail_msgs_p <- character(0)
   # Only the columns the CF fits use are copied into each draw (N9)
   cf_cols <- c("code_muni", "yq", "vpd_max_q", "escaped_area_km2", dv_c)
   cf_base <- merged_esc[, ..cf_cols]
@@ -354,21 +352,6 @@ for (i in seq_along(count_dvs)) {
     }, error = function(e) {
       boot_fail_msgs <<- c(boot_fail_msgs, conditionMessage(e))
     })
-    # Poisson first-stage variant on the same draw
-    tryCatch({
-      fsp_b <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
-      if (!isTRUE(fsp_b$convStatus)) stop("PPML first stage did not converge")
-      gres_b <- residuals(fsp_b, type = "response", na.rm = FALSE)
-      stopifnot(length(gres_b) == nrow(boot_dt))
-      boot_dt[, resid_ppmlfs := gres_b]
-      cfp_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs | code_muni + yq")),
-                      data = boot_dt)
-      if (!isTRUE(cfp_b$convStatus)) stop("second-stage fepois (PPML first stage) did not converge")
-      bmat[b, "escaped_area_km2_ppmlfs"] <- coef(cfp_b)["escaped_area_km2"]
-      bmat[b, "resid_ppmlfs"]            <- coef(cfp_b)["resid_ppmlfs"]
-    }, error = function(e) {
-      boot_fail_msgs_p <<- c(boot_fail_msgs_p, conditionMessage(e))
-    })
 
     if (b %% 25 == 0) gc()
     if (b %% 100 == 0) cat(sprintf("    iteration %d\n", b))
@@ -388,19 +371,6 @@ for (i in seq_along(count_dvs)) {
   if (n_valid < 0.95 * N_BOOT) {
     stop(sprintf("CF bootstrap (%s): only %d / %d valid bootstrap draws (< 95%%)",
                  label, n_valid, N_BOOT))
-  }
-  n_valid_p <- sum(!is.na(bmat[, "escaped_area_km2_ppmlfs"]))
-  attr(bmat, "n_valid_ppmlfs") <- as.integer(n_valid_p)
-  attr(bmat, "fail_messages_ppmlfs") <- boot_fail_msgs_p
-  boot_results[[label]] <- bmat
-  cat(sprintf("  Valid bootstrap iterations, Poisson first-stage variant: %d / %d\n", n_valid_p, N_BOOT))
-  if (length(boot_fail_msgs_p) > 0) {
-    cat(sprintf("  Poisson first-stage variant failures: %d. Messages (count):\n", length(boot_fail_msgs_p)))
-    print(table(boot_fail_msgs_p))
-  }
-  if (n_valid_p < 0.95 * N_BOOT) {
-    stop(sprintf("CF bootstrap, Poisson first-stage variant (%s): only %d / %d valid bootstrap draws (< 95%%)",
-                 label, n_valid_p, N_BOOT))
   }
 
   # Full-sample point estimate
@@ -433,25 +403,6 @@ for (i in seq_along(count_dvs)) {
   }
 
   merged_esc[, resid_fs_full := NULL]
-
-  # Full-sample Poisson first-stage variant (rows of munis dropped by the PPML
-  # first stage, e.g. all-zero escaped area, get NA residuals and drop)
-  fsp_full <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = merged_esc)
-  if (!isTRUE(fsp_full$convStatus)) stop("Full-sample PPML first stage did not converge")
-  gres_full <- residuals(fsp_full, type = "response", na.rm = FALSE)
-  stopifnot(length(gres_full) == nrow(merged_esc))
-  merged_esc[, resid_ppmlfs_full := gres_full]
-  cfp_full <- tryCatch(
-    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs_full | code_muni + yq")),
-           data = merged_esc, cluster = ~code_muni + yq),
-    error = function(e) { cat("  CF (Poisson first stage) full error:", e$message, "\n"); NULL })
-  if (!is.null(cfp_full)) {
-    ci_p <- quantile(bmat[, "escaped_area_km2_ppmlfs"], c(0.025, 0.975), na.rm = TRUE)
-    cat(sprintf("  Poisson first-stage variant: escaped_area_km2 coef=%.6e, 95%% percentile CI [%.6e, %.6e], N = %d\n",
-                coef(cfp_full)["escaped_area_km2"], ci_p[1], ci_p[2], nobs(cfp_full)))
-    all_models[[paste0("cf_poisson_ppmlfs_", label)]] <- cfp_full
-  }
-  merged_esc[, resid_ppmlfs_full := NULL]
 }
 
 # Save bootstrap results
@@ -566,6 +517,96 @@ attr(all_models, "data_md5") <- DATA_MD5
 saveRDS(all_models, file.path(OUT_DIR, "all_models.rds"))
 stamp_output(file.path(OUT_DIR, "all_models.rds"))
 cat("\nAll models saved to output/all_models.rds\n")
+
+# =============================================================================
+# PART D1B: CF IV-POISSON, POISSON (PPML) FIRST-STAGE VARIANT (C-113, round 3)
+# =============================================================================
+# PPML first stage of escaped area on VPD + FE; its generalized residual
+# y - exp(xb) enters the Poisson second stage. Bootstrapped on the SAME
+# municipality draws as PART D (set.seed(123), same sample() sequence). Runs
+# after all_models.rds and the headline CF results are saved, like D2, and is
+# not fatal: failed draws, a failed full-sample fit or < 95% valid draws are
+# recorded in cf_ppmlfs_failures.csv, logged, and the variant is marked not
+# available (04 prints "not available (see log)"). The PPML first stage drops
+# municipalities with zero escaped area in every quarter, so the variant is
+# estimated on ever-escaped municipalities only.
+cat("\n--- PART D1B: CF IV-POISSON, POISSON FIRST-STAGE VARIANT (N_BOOT =", N_BOOT, ") ---\n")
+set.seed(123)
+ppmlfs_results <- list()
+ppmlfs_failures <- data.table(dv = character(), stage = character(), draw = integer(), error = character())
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  label <- sub("_count", "", dv_c)
+  bmat_p <- matrix(NA_real_, nrow = N_BOOT, ncol = 2, dimnames = list(NULL, c("escaped_area_km2", "resid_ppmlfs")))
+  munis <- unique(merged_esc$code_muni)
+  cf_cols <- c("code_muni", "yq", "vpd_max_q", "escaped_area_km2", dv_c)
+  cf_base <- merged_esc[, ..cf_cols]
+  for (b in seq_len(N_BOOT)) {
+    boot_munis <- sample(munis, replace = TRUE)
+    boot_key <- data.table(code_muni = boot_munis, boot_id = seq_along(boot_munis))
+    boot_dt <- cf_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
+    tryCatch({
+      fsp_b <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
+      if (!isTRUE(fsp_b$convStatus)) stop("PPML first stage did not converge")
+      gres_b <- residuals(fsp_b, type = "response", na.rm = FALSE)
+      stopifnot(length(gres_b) == nrow(boot_dt))
+      boot_dt[, resid_ppmlfs := gres_b]
+      cfp_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs | code_muni + yq")),
+                      data = boot_dt)
+      if (!isTRUE(cfp_b$convStatus)) stop("second-stage fepois (PPML first stage) did not converge")
+      bmat_p[b, "escaped_area_km2"] <- coef(cfp_b)["escaped_area_km2"]
+      bmat_p[b, "resid_ppmlfs"]     <- coef(cfp_b)["resid_ppmlfs"]
+    }, error = function(e) {
+      ppmlfs_failures <<- rbind(ppmlfs_failures, data.table(dv = label, stage = "bootstrap draw", draw = b,
+                                                            error = conditionMessage(e)))
+    })
+    if (b %% 25 == 0) gc()
+    if (b %% 100 == 0) cat(sprintf("    PPML first-stage variant iteration %d\n", b))
+  }
+  n_valid_p <- sum(!is.na(bmat_p[, "escaped_area_km2"]))
+  status <- "ok"
+  cat(sprintf("  %s: valid bootstrap iterations, Poisson first-stage variant: %d / %d\n", toupper(label), n_valid_p, N_BOOT))
+  if (n_valid_p < 0.95 * N_BOOT) {
+    status <- sprintf("only %d / %d valid bootstrap draws (< 95%%)", n_valid_p, N_BOOT)
+    ppmlfs_failures <- rbind(ppmlfs_failures, data.table(dv = label, stage = "valid draws", draw = NA_integer_, error = status))
+  }
+  # Full-sample fit (rows of munis dropped by the PPML first stage get NA residuals and drop)
+  pe <- NULL
+  tryCatch({
+    fsp_full <- fepois(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = merged_esc)
+    if (!isTRUE(fsp_full$convStatus)) stop("full-sample PPML first stage did not converge")
+    gres_full <- residuals(fsp_full, type = "response", na.rm = FALSE)
+    stopifnot(length(gres_full) == nrow(merged_esc))
+    fit_dt <- merged_esc[, ..cf_cols]
+    fit_dt[, resid_ppmlfs_full := gres_full]
+    cfp_full <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_ppmlfs_full | code_muni + yq")),
+                       data = fit_dt)
+    if (!isTRUE(cfp_full$convStatus)) stop("full-sample second-stage fepois (PPML first stage) did not converge")
+    used <- obs(cfp_full)
+    pe <- list(coef = coef(cfp_full), nobs = nobs(cfp_full), n_munis = uniqueN(fit_dt$code_muni[used]))
+  }, error = function(e) {
+    ppmlfs_failures <<- rbind(ppmlfs_failures, data.table(dv = label, stage = "full sample", draw = NA_integer_,
+                                                          error = conditionMessage(e)))
+  })
+  if (is.null(pe)) status <- if (status == "ok") "full-sample fit failed" else paste0(status, "; full-sample fit failed")
+  ppmlfs_results[[label]] <- list(bmat = bmat_p, n_valid = as.integer(n_valid_p), n_boot = as.integer(N_BOOT),
+                                  status = status, coef = pe$coef, nobs = pe$nobs, n_munis = pe$n_munis)
+  if (status == "ok") {
+    ci_p <- quantile(bmat_p[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
+    cat(sprintf("  Poisson first-stage variant: escaped_area_km2 coef=%.6e, 95%% percentile CI [%.6e, %.6e], N = %d (%d ever-escaped munis)\n",
+                pe$coef["escaped_area_km2"], ci_p[1], ci_p[2], pe$nobs, pe$n_munis))
+  } else {
+    cat(sprintf("  WARNING: Poisson first-stage variant (%s) not available: %s (see cf_ppmlfs_failures.csv)\n", label, status))
+  }
+}
+if (nrow(ppmlfs_failures) > 0) {
+  cat(sprintf("  Poisson first-stage variant failures: %d. Messages (count):\n", nrow(ppmlfs_failures)))
+  print(table(paste(ppmlfs_failures$dv, ppmlfs_failures$stage, ppmlfs_failures$error, sep = " | ")))
+}
+saveRDS(ppmlfs_results, file.path(OUT_DIR, "cf_ppmlfs_results.rds"))
+stamp_output(file.path(OUT_DIR, "cf_ppmlfs_results.rds"))
+fwrite(ppmlfs_failures, file.path(OUT_DIR, "cf_ppmlfs_failures.csv"))
+stamp_output(file.path(OUT_DIR, "cf_ppmlfs_failures.csv"))
 
 # =============================================================================
 # PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (robustness; C-113)

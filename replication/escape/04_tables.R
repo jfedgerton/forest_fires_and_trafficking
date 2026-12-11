@@ -270,21 +270,36 @@ if (file.exists(cf_file)) {
     q <- quantile(bm[, coef_name], c(0.025, 0.975), na.rm = TRUE)
     sprintf("[%.4f, %.4f]", q[1], q[2])
   }
-  # The full-sample CF fits must exist: no fallback cell (C-003, round 2)
+  # The headline full-sample CF fits must exist: no fallback cell (C-003, round 2)
   for (nm in c("tf", "ue")) {
-    for (pre in c("cf_poisson_", "cf_poisson_ppmlfs_")) {
-      if (is.null(all_models[[paste0(pre, nm)]])) {
-        stop(sprintf("all_models has no %s%s (full-sample CF fit failed); rerun 01_analysis.R", pre, nm))
-      }
-    }
-    if (is.null(attr(cf_boot[[nm]], "n_valid_ppmlfs"))) {
-      stop(sprintf("cf_bootstrap_results.rds has no Poisson first-stage variant for '%s'; rerun 01_analysis.R", nm))
+    if (is.null(all_models[[paste0("cf_poisson_", nm)]])) {
+      stop(sprintf("all_models has no cf_poisson_%s (full-sample CF fit failed); rerun 01_analysis.R", nm))
     }
   }
-  pt_cell <- function(nm, coef_full, pre = "cf_poisson_") {
-    m <- all_models[[paste0(pre, nm)]]
+  pt_cell <- function(nm, coef_full) {
+    m <- all_models[[paste0("cf_poisson_", nm)]]
     sprintf("%.4f", coef(m)[coef_full])
   }
+  # Poisson first-stage variant (PART D1B, round 3): not fatal; a missing file or
+  # an outcome whose status is not "ok" prints "not available (see log)"
+  ppmlfs_file <- file.path(OUT_DIR, "cf_ppmlfs_results.rds")
+  ppmlfs <- list()
+  if (file.exists(ppmlfs_file)) {
+    check_stamp(ppmlfs_file)
+    ppmlfs <- readRDS(ppmlfs_file)
+  } else {
+    cat("  cf_ppmlfs_results.rds not found: Poisson first-stage variant reported as not available (see 01 log)\n")
+  }
+  na_cell <- "not available (see log)"
+  p_ok <- function(nm) !is.null(ppmlfs[[nm]]) && identical(ppmlfs[[nm]]$status, "ok")
+  for (nm in c("tf", "ue")) {
+    if (!p_ok(nm)) cat(sprintf("  Poisson first-stage variant (%s) not available: %s\n", nm,
+                               if (is.null(ppmlfs[[nm]])) "no results" else ppmlfs[[nm]]$status))
+  }
+  p_pt <- function(nm, coef_full) if (p_ok(nm)) sprintf("%.4f", ppmlfs[[nm]]$coef[coef_full]) else na_cell
+  p_ci <- function(nm, coef_name) if (p_ok(nm)) fmt_ci(ppmlfs[[nm]]$bmat, coef_name) else na_cell
+  p_valid <- function(nm) if (p_ok(nm)) sprintf("%d / %d", ppmlfs[[nm]]$n_valid, ppmlfs[[nm]]$n_boot) else na_cell
+  p_n <- function(nm) if (p_ok(nm)) format(ppmlfs[[nm]]$nobs, big.mark = ",") else na_cell
 
   tex_lines <- c(
     "\\begin{table}[htbp]",
@@ -306,19 +321,18 @@ if (file.exists(cf_file)) {
             fmt_ci(cf_boot$tf, "resid_fs"), fmt_ci(cf_boot$ue, "resid_fs")),
     sprintf("\\quad 95\\%% CI, state-block bootstrap & %s & %s \\\\",
             fmt_ci(cf_boot_state$tf, "resid_fs"), fmt_ci(cf_boot_state$ue, "resid_fs")),
+    sprintf("N (OLS first stage, headline) & %s & %s \\\\",
+            format(nobs(all_models$cf_poisson_tf), big.mark = ","), format(nobs(all_models$cf_poisson_ue), big.mark = ",")),
     "\\midrule",
     "\\multicolumn{3}{l}{\\textit{Variant: Poisson first stage (generalized residual $y - e^{x\\hat b}$)}} \\\\",
-    sprintf("Escaped area & %s & %s \\\\", pt_cell("tf", "escaped_area_km2", "cf_poisson_ppmlfs_"),
-            pt_cell("ue", "escaped_area_km2", "cf_poisson_ppmlfs_")),
+    sprintf("Escaped area & %s & %s \\\\", p_pt("tf", "escaped_area_km2"), p_pt("ue", "escaped_area_km2")),
     sprintf("\\quad 95\\%% CI, municipality bootstrap & %s & %s \\\\",
-            fmt_ci(cf_boot$tf, "escaped_area_km2_ppmlfs"), fmt_ci(cf_boot$ue, "escaped_area_km2_ppmlfs")),
-    sprintf("First-stage generalized residual & %s & %s \\\\", pt_cell("tf", "resid_ppmlfs_full", "cf_poisson_ppmlfs_"),
-            pt_cell("ue", "resid_ppmlfs_full", "cf_poisson_ppmlfs_")),
+            p_ci("tf", "escaped_area_km2"), p_ci("ue", "escaped_area_km2")),
+    sprintf("First-stage generalized residual & %s & %s \\\\", p_pt("tf", "resid_ppmlfs_full"), p_pt("ue", "resid_ppmlfs_full")),
     sprintf("\\quad 95\\%% CI, municipality bootstrap & %s & %s \\\\",
-            fmt_ci(cf_boot$tf, "resid_ppmlfs"), fmt_ci(cf_boot$ue, "resid_ppmlfs")),
-    sprintf("Valid bootstrap replications (Poisson first stage) & %d / %d & %d / %d \\\\",
-            attr(cf_boot$tf, "n_valid_ppmlfs"), attr(cf_boot$tf, "n_boot"),
-            attr(cf_boot$ue, "n_valid_ppmlfs"), attr(cf_boot$ue, "n_boot")),
+            p_ci("tf", "resid_ppmlfs"), p_ci("ue", "resid_ppmlfs")),
+    sprintf("Valid bootstrap replications (Poisson first stage) & %s & %s \\\\", p_valid("tf"), p_valid("ue")),
+    sprintf("N (Poisson first stage; ever-escaped municipalities) & %s & %s \\\\", p_n("tf"), p_n("ue")),
     "\\midrule",
     sprintf("Valid bootstrap replications (municipality) & %d / %d & %d / %d \\\\",
             attr(cf_boot$tf, "n_valid"), attr(cf_boot$tf, "n_boot"),
@@ -337,7 +351,9 @@ if (file.exists(cf_file)) {
     "only if the instrument is valid. State-block CIs rest on few clusters (about 27 states),",
     "so percentile intervals can be unreliable (undercoverage); read them as a robustness check.",
     "Variant: Poisson (PPML) first stage of escaped area on VPD with the same fixed effects, its",
-    "generalized residual in the second stage, bootstrapped on the same municipality draws.",
+    "generalized residual in the second stage, bootstrapped on the same municipality draws. The PPML first stage",
+    "drops municipalities with zero escaped area in every quarter, so the variant is estimated on ever-escaped",
+    "municipalities only and its N differs from the headline N.",
     "Municipality and year-quarter fixed effects included.",
     "\\end{tablenotes}",
     "\\end{threeparttable}",
