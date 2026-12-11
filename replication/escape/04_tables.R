@@ -12,10 +12,25 @@ cat("============================================\n\n")
 library(fixest)
 
 # Load saved objects if not in environment
-if (!exists("all_models"))    all_models    <- readRDS(file.path(OUT_DIR, "all_models.rds"))
+# Provenance: reloaded model files must come from the current input data (C-014)
+if (!exists("all_models")) {
+  all_models <- readRDS(file.path(OUT_DIR, "all_models.rds"))
+  if (!identical(attr(all_models, "data_md5"), DATA_MD5)) {
+    stop(sprintf("all_models.rds provenance mismatch: built from '%s', current data '%s'. Rerun 01_analysis.R",
+                 if (is.null(attr(all_models, "data_md5"))) "none (unstamped)" else attr(all_models, "data_md5"), DATA_MD5))
+  }
+}
 if (!exists("robust_models")) {
   rp <- file.path(OUT_DIR, "robust_models.rds")
-  if (file.exists(rp)) robust_models <- readRDS(rp) else robust_models <- list()
+  if (file.exists(rp)) {
+    robust_models <- readRDS(rp)
+    if (!identical(attr(robust_models, "data_md5"), DATA_MD5)) {
+      stop(sprintf("robust_models.rds provenance mismatch: built from '%s', current data '%s'. Rerun 02_robustness.R",
+                   if (is.null(attr(robust_models, "data_md5"))) "none (unstamped)" else attr(robust_models, "data_md5"), DATA_MD5))
+    }
+  } else {
+    robust_models <- list()
+  }
 }
 
 # Create tables subdirectory

@@ -12,6 +12,11 @@ cat("============================================\n\n")
 # Load models from 01 if not in environment
 if (!exists("all_models")) {
   all_models <- readRDS(file.path(OUT_DIR, "all_models.rds"))
+  # Provenance: must have been built from the current input data (C-014)
+  if (!identical(attr(all_models, "data_md5"), DATA_MD5)) {
+    stop(sprintf("all_models.rds provenance mismatch: built from '%s', current data '%s'. Rerun 01_analysis.R",
+                 if (is.null(attr(all_models, "data_md5"))) "none (unstamped)" else attr(all_models, "data_md5"), DATA_MD5))
+  }
 }
 
 robust_models <- list()
@@ -449,7 +454,8 @@ for (lab in c("tf", "ue")) {
   if (nrow(loo_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 }
 
-# Save robust models
+# Save robust models, stamped with the input-data fingerprint (C-014)
+attr(robust_models, "data_md5") <- DATA_MD5
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))
 
 cat("\n=== 02_robustness.R complete ===\n")

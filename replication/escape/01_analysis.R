@@ -343,7 +343,8 @@ print(desc_dt, digits = 4)
 # Save descriptives
 fwrite(desc_dt, file.path(OUT_DIR, "descriptive_stats.csv"))
 
-# Save all model objects
+# Save all model objects, stamped with the input-data fingerprint (C-014)
+attr(all_models, "data_md5") <- DATA_MD5
 saveRDS(all_models, file.path(OUT_DIR, "all_models.rds"))
 cat("\nAll models saved to output/all_models.rds\n")
 

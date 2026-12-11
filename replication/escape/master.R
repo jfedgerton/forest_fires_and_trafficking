@@ -66,6 +66,10 @@ cat(sprintf("Panel: %d rows, %d cols\n", nrow(panel), ncol(panel)))
 
 stopifnot(file.exists(ESCAPE_PATH))
 escape <- fread(ESCAPE_PATH)
+ESCAPE_MD5 <- unname(tools::md5sum(ESCAPE_PATH))
+# Data fingerprint stamped on saved model objects and checked on reload (C-014)
+DATA_MD5 <- paste0("panel:", PANEL_MD5, ";escape:", ESCAPE_MD5)
+cat(sprintf("Escape md5: %s\n", ESCAPE_MD5))
 cat(sprintf("Escape: %d rows, %d cols\n", nrow(escape), ncol(escape)))
 
 # Type coercion for merge keys
