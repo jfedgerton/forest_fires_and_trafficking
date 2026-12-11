@@ -266,9 +266,12 @@ for (i in seq_along(count_dvs)) {
 saveRDS(boot_results, file.path(OUT_DIR, "cf_bootstrap_results.rds"))
 
 # =============================================================================
-# PART E: HORSE RACE (escaped + contained simultaneously)
+# PART E: HORSE RACE (escaped + contained + uncovered simultaneously)
+# ASSOCIATIONAL ONLY: uninstrumented OLS/PPML, not a causal comparison (C-110)
 # =============================================================================
-cat("\n--- PART E: HORSE RACE ---\n")
+cat("\n--- PART E: HORSE RACE (associational, uninstrumented) ---\n")
+
+hr_fml_rhs <- "~ escaped_area_km2 + contained_area_km2 + uncovered_area_km2 | code_muni + yq"
 
 for (i in seq_along(count_dvs)) {
   dv_c <- count_dvs[i]
@@ -278,37 +281,57 @@ for (i in seq_along(count_dvs)) {
   cat(sprintf("\n  Horse race: %s\n", toupper(label)))
 
   all_models[[paste0("hr_count_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+    feols(as.formula(paste(dv_c, hr_fml_rhs)),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("    OLS count error:", e$message, "\n"); NULL })
 
   all_models[[paste0("hr_ppml_", label)]] <- tryCatch(
-    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+    fepois(as.formula(paste(dv_c, hr_fml_rhs)),
            data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("    PPML error:", e$message, "\n"); NULL })
 
   all_models[[paste0("hr_binary_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_b, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+    feols(as.formula(paste(dv_b, hr_fml_rhs)),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("    OLS binary error:", e$message, "\n"); NULL })
 
   # Without singleton removal
   all_models[[paste0("hr_count_nosing_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+    feols(as.formula(paste(dv_c, hr_fml_rhs)),
           data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
     error = function(e) { cat("    OLS count nosing error:", e$message, "\n"); NULL })
 
   all_models[[paste0("hr_ppml_nosing_", label)]] <- tryCatch(
-    fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + contained_area_km2 | code_muni + yq")),
+    fepois(as.formula(paste(dv_c, hr_fml_rhs)),
            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "none"),
     error = function(e) { cat("    PPML nosing error:", e$message, "\n"); NULL })
 }
+
+# Wald test H0: beta_escaped = beta_contained, from each model's clustered vcov.
+# t reference (fixest's t df) for OLS, normal for PPML, as in fixest's own p-values.
+hr_wald <- data.table(model = character(), diff_esc_minus_con = numeric(),
+                      se_diff = numeric(), stat = numeric(), p_value = numeric(), n_obs = integer())
+for (nm in grep("^hr_", names(all_models), value = TRUE)) {
+  m <- all_models[[nm]]
+  if (is.null(m)) next
+  b <- coef(m); V <- vcov(m)
+  d <- unname(b["escaped_area_km2"] - b["contained_area_km2"])
+  se_d <- sqrt(V["escaped_area_km2", "escaped_area_km2"] + V["contained_area_km2", "contained_area_km2"] -
+                 2 * V["escaped_area_km2", "contained_area_km2"])
+  stat <- d / se_d
+  p <- if ("t value" %in% colnames(coeftable(m))) 2 * pt(-abs(stat), df = degrees_freedom(m, "t")) else 2 * pnorm(-abs(stat))
+  hr_wald <- rbind(hr_wald, data.table(model = nm, diff_esc_minus_con = d, se_diff = se_d,
+                                       stat = stat, p_value = p, n_obs = nobs(m)))
+}
+cat("\n--- Horse race Wald tests, H0: beta_escaped = beta_contained (associational) ---\n")
+print(hr_wald)
+fwrite(hr_wald, file.path(OUT_DIR, "hr_wald_tests.csv"))
 
 # Print horse race
 hr_mods_tf <- all_models[grep("^hr_.*_tf$", names(all_models))]
 hr_mods_tf <- hr_mods_tf[!sapply(hr_mods_tf, is.null)]
 if (length(hr_mods_tf) > 0) {
-  cat("\n--- Horse race (TF outcomes) ---\n")
+  cat("\n--- Horse race (TF outcomes; associational, uninstrumented) ---\n")
   print(etable(hr_mods_tf, se.below = TRUE))
 }
 

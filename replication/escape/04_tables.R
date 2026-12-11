@@ -283,13 +283,27 @@ hr_mods <- all_models[hr_names]
 hr_mods <- hr_mods[!sapply(hr_mods, is.null)]
 
 if (length(hr_mods) > 0) {
+  # Wald p-values (H0: beta_escaped = beta_contained) from 01_analysis.R (C-110)
+  wald_file <- file.path(OUT_DIR, "hr_wald_tests.csv")
+  if (!file.exists(wald_file)) stop("hr_wald_tests.csv not found; rerun 01_analysis.R")
+  hr_wald_tab <- fread(wald_file)
+  wald_p <- character(0)
+  for (nm in names(hr_mods)) {
+    pw <- hr_wald_tab[model == nm, p_value]
+    if (length(pw) != 1) stop(sprintf("hr_wald_tests.csv has no single row for %s; rerun 01_analysis.R", nm))
+    wald_p <- c(wald_p, sprintf("%.4f", pw))
+  }
   et <- etable(hr_mods, tex = TRUE,
-               title = "Horse Race: Escaped vs.\\ Contained Fire Area",
+               title = "Horse Race (Associational): Escaped, Contained and Uncovered Fire Area",
                label = "tab:horse_race",
                style.tex = style.tex("aer"),
                fitstat = ~ n + r2,
+               extralines = list("Wald $p$: $\\beta_{esc} = \\beta_{con}$" = wald_p),
                fixef.group = list("Municipality FE" = "code_muni",
-                                  "Year-Quarter FE" = "yq"))
+                                  "Year-Quarter FE" = "yq"),
+               notes = paste("Associational: uninstrumented OLS/PPML, not causal estimates.",
+                             "Wald test of equal escaped and contained coefficients uses each model's",
+                             "two-way clustered covariance."))
   write_tex(et, "tab_horse_race.tex")
 }
 
