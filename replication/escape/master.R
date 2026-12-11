@@ -120,19 +120,80 @@ if (n_esc_match < length(esc_munis)) {
 }
 cat(sprintf("Panel munis with >= 1 escape row: %d / %d\n",
             sum(panel_munis %in% esc_munis), length(panel_munis)))
+# Escape municipalities must match the panel (user decision, 2026-12-10)
+if (n_esc_match / length(esc_munis) < 0.99) {
+  stop(sprintf("Escape match rate %.4f (%d / %d escape munis found in the panel) is below 0.99",
+               n_esc_match / length(esc_munis), n_esc_match, length(esc_munis)))
+}
 
 # Failed MODIS tiles: report loudly (rows are zero-filled sums over successful tiles)
-if ("n_failed_tiles" %in% names(escape)) {
-  n_fail_rows <- escape[n_failed_tiles > 0, .N]
-  if (n_fail_rows > 0) {
-    cat(sprintf("WARNING: %d escape rows with n_failed_tiles > 0, in year-quarters: %s\n",
-                n_fail_rows,
-                paste(unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)]), collapse = ", ")))
-  } else {
-    cat("n_failed_tiles: 0 in all escape rows\n")
-  }
+if (!("n_failed_tiles" %in% names(escape))) {
+  stop("Escape file has no n_failed_tiles column: failed-tile quarters cannot be identified. Rerun 03_classify_fires.py / 04_aggregate_to_panel.py")
+}
+n_fail_rows <- escape[n_failed_tiles > 0, .N]
+if (n_fail_rows > 0) {
+  cat(sprintf("WARNING: %d escape rows with n_failed_tiles > 0, in year-quarters: %s\n",
+              n_fail_rows,
+              paste(unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)]), collapse = ", ")))
 } else {
-  cat("WARNING: escape file has no n_failed_tiles column; failed-tile months cannot be identified\n")
+  cat("n_failed_tiles: 0 in all escape rows\n")
+}
+# failed_tiles.csv (year, month, tile, error) is written by 03_classify_fires.py
+# next to the escape output, only when a tile failed.
+FAILED_TILES_PATH <- file.path(dirname(ESCAPE_PATH), "failed_tiles.csv")
+if (file.exists(FAILED_TILES_PATH)) {
+  failed_tiles <- fread(FAILED_TILES_PATH)
+  if (!all(c("year", "month", "tile") %in% names(failed_tiles))) {
+    stop(sprintf("%s lacks year / month / tile columns", FAILED_TILES_PATH))
+  }
+  failed_tiles[, year := as.integer(year)]
+  failed_tiles[, quarter := (as.integer(month) - 1L) %/% 3L + 1L]
+  cat(sprintf("Failed tiles file: %s (%d tile-months)\n", FAILED_TILES_PATH, nrow(failed_tiles)))
+} else if (n_fail_rows > 0) {
+  stop(sprintf("%d escape rows have n_failed_tiles > 0 but %s is absent: cannot tell which states the failed tiles cover",
+               n_fail_rows, FAILED_TILES_PATH))
+} else {
+  failed_tiles <- data.table(year = integer(), month = integer(), tile = character(), quarter = integer())
+  cat("No failed_tiles.csv and no flagged rows: no failed tiles\n")
+}
+# Every flagged year-quarter must appear in failed_tiles.csv
+yq_flagged <- unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)])
+yq_in_file <- unique(failed_tiles[, paste0(year, "Q", quarter)])
+if (length(setdiff(yq_flagged, yq_in_file)) > 0) {
+  stop(sprintf("Year-quarters with n_failed_tiles > 0 missing from failed_tiles.csv: %s",
+               paste(sort(setdiff(yq_flagged, yq_in_file)), collapse = ", ")))
+}
+
+# MODIS tile -> states, copied from TILE_STATE_MAP in
+# code/escape_classification/03_classify_fires.py (keep the two in sync)
+TILE_STATE_MAP <- list(
+  h10v08 = c("RR", "AM"),
+  h10v09 = c("AM"),
+  h10v10 = c("AM", "AC"),
+  h11v08 = c("RR", "AM"),
+  h11v09 = c("AM"),
+  h11v10 = c("AM", "RO", "AC"),
+  h12v08 = c("RR", "AM", "AP", "PA"),
+  h12v09 = c("AM", "PA", "MT"),
+  h12v10 = c("MT", "RO", "MS", "GO"),
+  h12v11 = c("MT", "MS", "PR", "SC", "RS"),
+  h13v08 = c("AP", "PA", "MA"),
+  h13v09 = c("PA", "MA", "TO", "PI", "MT", "GO"),
+  h13v10 = c("TO", "GO", "MT", "MS", "MG", "BA", "DF", "PI", "MA"),
+  h13v11 = c("SP", "PR", "SC", "RS", "MS", "MG"),
+  h13v12 = c("RS"),
+  h14v09 = c("MA", "PI", "CE", "RN", "PB", "PE", "AL", "SE", "BA"),
+  h14v10 = c("BA", "MG", "ES", "RJ", "SE"),
+  h14v11 = c("SP", "RJ", "ES", "MG", "PR")
+)
+# IBGE state codes (first 2 digits of the municipality code)
+UF_IBGE <- c(RO = 11L, AC = 12L, AM = 13L, RR = 14L, PA = 15L, AP = 16L, TO = 17L,
+             MA = 21L, PI = 22L, CE = 23L, RN = 24L, PB = 25L, PE = 26L, AL = 27L,
+             SE = 28L, BA = 29L, MG = 31L, ES = 32L, RJ = 33L, SP = 35L, PR = 41L,
+             SC = 42L, RS = 43L, MS = 50L, MT = 51L, GO = 52L, DF = 53L)
+unknown_tiles <- setdiff(unique(failed_tiles$tile), names(TILE_STATE_MAP))
+if (length(unknown_tiles) > 0) {
+  stop(sprintf("failed_tiles.csv has tiles not in TILE_STATE_MAP: %s", paste(unknown_tiles, collapse = ", ")))
 }
 
 # Column-name collisions: a shared non-key column would get .x/.y suffixes
@@ -156,6 +217,27 @@ merged_esc <- merged[year >= 2012 & year >= ESC_YEAR_MIN & year <= ESC_YEAR_MAX]
 cat(sprintf("Escape year coverage: %d-%d\n", ESC_YEAR_MIN, ESC_YEAR_MAX))
 cat(sprintf("Merged (2012-%d): %d rows (%d panel rows after %d dropped)\n",
             ESC_YEAR_MAX, nrow(merged_esc), merged[year > ESC_YEAR_MAX, .N], ESC_YEAR_MAX))
+
+# Failed tiles (user decision, 2026-12-10): in each year-quarter with a failed
+# tile, drop every municipality in a state covered by a failed tile
+# (TILE_STATE_MAP is over-inclusive, so this can drop unaffected munis).
+n_before_tiles <- nrow(merged_esc)
+fail_yq <- unique(failed_tiles[, .(year, quarter)])
+for (r in seq_len(nrow(fail_yq))) {
+  y <- fail_yq$year[r]; q <- fail_yq$quarter[r]
+  tiles_yq <- unique(failed_tiles[year == y & quarter == q, tile])
+  states_yq <- character(0)
+  for (tl in tiles_yq) states_yq <- c(states_yq, TILE_STATE_MAP[[tl]])
+  states_yq <- sort(unique(states_yq))
+  codes_yq <- unname(UF_IBGE[states_yq])
+  drop_rows <- merged_esc$year == y & merged_esc$quarter == q &
+    as.integer(substr(as.character(merged_esc$code_muni), 1, 2)) %in% codes_yq
+  cat(sprintf("Failed-tile drop: %dQ%d tiles %s -> states %s: %d rows dropped\n",
+              y, q, paste(tiles_yq, collapse = ","), paste(states_yq, collapse = ","), sum(drop_rows)))
+  merged_esc <- merged_esc[!drop_rows]
+}
+cat(sprintf("Failed-tile drop total: %d rows dropped (%d -> %d)\n",
+            n_before_tiles - nrow(merged_esc), n_before_tiles, nrow(merged_esc)))
 
 # Every year-quarter in the sample must have escape rows; a quarter with none
 # means the classifier did not run (or all tiles failed), not "no fire".
