@@ -214,4 +214,28 @@ check(length(t1s) > 0 && nrow(row_b) == 1 && any(grepl(sprintf("%.3f & %.3f", ro
 check(length(t6s) > 0 && any(grepl("P1", t6s)) && any(grepl("P3", t6s)), "(17b) R6 summary table written; notes P1 and P3 dropped")
 any_ns <- any(!s1$baseline_sig)
 check(!any_ns || any(grepl("baseline n.s.", t1s, fixed = TRUE)), "(17c) baselines not significant are flagged in the S1 table")
+
+# --- Round 3 (red-team N4): S1 logs the muni + yq residual SD of VPD and its
+#     ratio to sd_within, reports the RF attenuation lambda, and the table uses
+#     median / baseline for the IV (mean kept in the CSV) ---
+sd_res_hand <- sd(resid(lm(vpd_max_q ~ factor(code_muni) + factor(yq), me)))
+check(isTRUE(all.equal(unname(dr1$sd_resid_fe), sd_res_hand, tolerance = 1e-8)),
+      "(18a) saved muni + yq residual SD of VPD equals lm-with-dummies residual SD")
+check(any(grepl(sprintf("%.6f", sd_res_hand), x$out, fixed = TRUE)) && any(grepl(sprintf("%.4f", sd_res_hand / sdw_vpd), x$out, fixed = TRUE)),
+      "(18b) log reports the residual SD and its ratio to the within-muni SD")
+lam_k <- function(k) v_res / (v_res + (k * sdw_vpd)^2)
+lr <- if ("lambda_rf" %in% names(s1)) s1[perturbation == "vpd_noise" & estimator == "rf"] else data.table()
+check(nrow(lr) > 0 && isTRUE(all.equal(lr$lambda_rf, lam_k(lr$grid_value), tolerance = 1e-6)) &&
+        all(is.na(s1[!(perturbation == "vpd_noise" & estimator == "rf"), lambda_rf])),
+      "(18c) lambda_rf = residual var / (residual var + (k sd_w)^2) on vpd_noise RF rows, NA elsewhere")
+med_hand <- if (length(dr1) > 0) dr1$draws[perturbation == "vpd_noise" & estimator == "iv_total" & dv == "tf_count" & grid_value == 0.5, median(estimate)] / iv0 else NA
+row_iv <- s1[perturbation == "vpd_noise" & estimator == "iv_total" & dv == "tf_count" & grid_value == 0.5]
+check("median_over_baseline" %in% names(s1) && isTRUE(all.equal(row_iv$median_over_baseline, med_hand)) && "mean_over_baseline" %in% names(s1),
+      "(18d) CSV keeps mean / baseline and adds median / baseline (hand median)")
+check(length(t1s) > 0 && nrow(row_iv) == 1 && any(grepl(sprintf("vpd noise & iv total & tf\\_count%s & 0.5 & %.3f & ", ns_flag_t <- if (isTRUE(row_iv$baseline_sig)) "" else " (baseline n.s.)", row_iv$median_over_baseline), t1s, fixed = TRUE)) &&
+        any(grepl("median", t1s, ignore.case = TRUE)),
+      "(18e) S1 summary table: IV rows show median / baseline")
+row_rf1 <- s1[perturbation == "vpd_noise" & estimator == "rf" & dv == "tf_count" & grid_value == 1]
+check(length(t1s) > 0 && nrow(row_rf1) == 1 && any(grepl(sprintf("%.3f & %.3f & %.3f", row_rf1$mean_over_baseline, row_rf1$share_not_sig, row_rf1$lambda_rf), t1s, fixed = TRUE)),
+      "(18f) S1 summary table: RF vpd-noise rows show lambda beside mean / baseline")
 finish("test_C118")

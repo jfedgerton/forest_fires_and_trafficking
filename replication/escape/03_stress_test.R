@@ -412,6 +412,17 @@ for (v in binary_dvs) {
 }
 sd_within <- c(vpd_max_q = sd(s1_dt$vpd_max_q - ave(s1_dt$vpd_max_q, s1_dt$code_muni)))
 cat("  Within-municipality SD of VPD:\n"); print(round(sd_within, 6))
+# Round 3 (red-team N4): the RF and IV absorb muni AND year-quarter FE, so the
+# identifying VPD variation is the muni + yq residual, smaller than sd_within.
+# Classical noise of SD k * sd_within attenuates the RF by
+# lambda(k) = s_r^2 / (s_r^2 + (k sd_w)^2), s_r = residual SD (IV: no attenuation
+# in expectation, only a weaker first stage).
+sd_resid_fe <- sd(fixest::demean(s1_dt$vpd_max_q, s1_dt[, .(code_muni, yq)]))
+cat(sprintf("  SD of VPD net of municipality and year-quarter FE: %.6f; ratio to within-muni SD: %.4f\n",
+            sd_resid_fe, sd_resid_fe / sd_within[["vpd_max_q"]]))
+s1_lambda <- function(k) sd_resid_fe^2 / (sd_resid_fe^2 + (k * sd_within[["vpd_max_q"]])^2)
+cat("  Implied RF attenuation lambda(k) by noise grid value k:\n")
+print(data.table(k = S1_K_GRID, lambda_rf = round(s1_lambda(S1_K_GRID), 4)))
 
 s1_specs <- list(
   list(pert = "vpd_noise",  grid = S1_K_GRID,  dvs = c(count_dvs, binary_dvs), est = c("rf", "iv_total")),
@@ -465,7 +476,7 @@ for (sp in s1_specs) {
   }
 }
 rm(s1_dt)
-saveRDS(list(draws = s1_draws, failures = s1_fail, sd_within = sd_within, seed = 123L),
+saveRDS(list(draws = s1_draws, failures = s1_fail, sd_within = sd_within, sd_resid_fe = sd_resid_fe, seed = 123L),
         file.path(OUT_DIR, "stress_s1_draws.rds"))
 stamp_output(file.path(OUT_DIR, "stress_s1_draws.rds"))
 
@@ -474,6 +485,7 @@ s1_summary <- data.table(perturbation = character(), estimator = character(), dv
                          grid_value = numeric(), n_valid = integer(), n_rep = integer(),
                          baseline_estimate = numeric(), baseline_p = numeric(), baseline_sig = logical(),
                          mean_estimate = numeric(), mean_over_baseline = numeric(),
+                         median_estimate = numeric(), median_over_baseline = numeric(), lambda_rf = numeric(),
                          share_not_sig = numeric(), share_sign_flip = numeric(), share_below_half = numeric())
 for (sp in s1_specs) {
   for (est in sp$est) {
@@ -493,6 +505,8 @@ for (sp in s1_specs) {
           n_valid = nrow(dr), n_rep = n_rep, baseline_estimate = b0, baseline_p = base_row$p_value,
           baseline_sig = base_row$p_value < 0.05,
           mean_estimate = mean(dr$estimate), mean_over_baseline = mean(dr$estimate) / b0,
+          median_estimate = median(dr$estimate), median_over_baseline = median(dr$estimate) / b0,
+          lambda_rf = if (sp$pert == "vpd_noise" && est == "rf") s1_lambda(g) else NA_real_,
           share_not_sig = mean(dr$p_value >= 0.05),
           share_sign_flip = mean(sign(dr$estimate) != sign(b0)),
           share_below_half = mean(abs(dr$estimate) < 0.5 * abs(b0))))
@@ -514,8 +528,9 @@ for (key in unique(paste(s1_summary$perturbation, s1_summary$estimator, s1_summa
       baseline_p = ss$baseline_p[1], baseline_sig = ss$baseline_sig[1]))
   }
 }
-cat("  S1 summary (mean estimate / baseline and share not significant, by grid value):\n")
-print(s1_summary[grid_value > 0, .(perturbation, estimator, dv, grid_value, mean_over_baseline, share_not_sig, baseline_sig)])
+cat("  S1 summary (mean / baseline [RF], median / baseline [IV], RF attenuation lambda, share not significant):\n")
+print(s1_summary[grid_value > 0, .(perturbation, estimator, dv, grid_value, mean_over_baseline, median_over_baseline,
+                                   lambda_rf, share_not_sig, baseline_sig)])
 cat("  S1 tipping values (first grid value where >= 50% of replications meet the criterion):\n")
 print(s1_tipping)
 if (any(!s1_tipping$baseline_sig)) {

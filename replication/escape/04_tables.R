@@ -903,17 +903,24 @@ if (file.exists(s1_file)) {
   check_stamp(s1s_file)
   s1s <- fread(s1s_file)[grid_value > 0]
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
-                 "\\caption{S1: Mean Estimate Relative to Baseline and Share Not Significant}",
-                 "\\label{tab:stress_s1_summary}", "\\begin{tabular}{lllccc}", "\\toprule",
-                 "Perturbation & Estimator & Outcome & Grid value & Mean / baseline & Share not significant \\\\", "\\midrule")
+                 "\\caption{S1: Estimate Relative to Baseline and Share Not Significant}",
+                 "\\label{tab:stress_s1_summary}", "\\begin{tabular}{lllcccc}", "\\toprule",
+                 "Perturbation & Estimator & Outcome & Grid value & Estimate / baseline & Share not significant & RF attenuation $\\lambda$ \\\\", "\\midrule")
   for (r in seq_len(nrow(s1s))) {
-    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %g & %.3f & %.3f \\\\",
+    # RF: mean / baseline; IV: median / baseline (IV draws are heavy-tailed; mean kept in the CSV)
+    ratio_r <- if (s1s$estimator[r] == "iv_total") s1s$median_over_baseline[r] else s1s$mean_over_baseline[r]
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %g & %.3f & %.3f & %s \\\\",
       gsub("_", " ", s1s$perturbation[r]), gsub("_", " ", s1s$estimator[r]), gsub("_", "\\\\_", s1s$dv[r]),
-      ns_flag(s1s$baseline_sig[r]), s1s$grid_value[r], s1s$mean_over_baseline[r], s1s$share_not_sig[r]))
+      ns_flag(s1s$baseline_sig[r]), s1s$grid_value[r], ratio_r, s1s$share_not_sig[r],
+      if (is.na(s1s$lambda_rf[r])) "" else sprintf("%.3f", s1s$lambda_rf[r])))
   }
   tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
-    sprintf("\\item \\textit{Notes:} Mean over %d replications of the perturbed estimate divided by the baseline estimate,", S1_REP),
+    sprintf("\\item \\textit{Notes:} Perturbed estimate divided by the baseline estimate over %d replications: mean for the", S1_REP),
+    "reduced form, median for the total-fire IV (heavy-tailed; the mean is in stress\\_s1\\_summary.csv);",
     "and share of replications with $p \\geq .05$. (baseline n.s.): baseline already not significant at 5\\%.",
+    "$\\lambda = s_r^2 / (s_r^2 + (k s_w)^2)$: expected RF attenuation from VPD noise, $s_r$ the SD of VPD net of",
+    "municipality and year-quarter FE, $s_w$ the within-municipality SD (noise is scaled by $s_w$, so the noise is",
+    "larger relative to the identifying variation than $k$ suggests). The IV is not attenuated in expectation.",
     "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
   write_tex(tex_lines, "tab_stress_s1_summary.tex")
 } else {
