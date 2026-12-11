@@ -340,9 +340,9 @@ saveRDS(ar_results, file.path(OUT_DIR, "ar_confidence_sets.rds"))
 cat("  Anderson-Rubin done.\n")
 
 # =============================================================================
-# CHECK 8: LEAVE-ONE-OUT BY STATE
+# CHECK 8: LEAVE-ONE-OUT BY STATE (influence check, not a test of identification)
 # =============================================================================
-cat("\n--- CHECK 8: LEAVE-ONE-OUT BY STATE ---\n")
+cat("\n--- CHECK 8: LEAVE-ONE-STATE-OUT (influence check, not a test of identification) ---\n")
 
 states <- sort(unique(merged_esc$state_code))
 loo_results <- data.table(
@@ -413,38 +413,41 @@ if (nrow(loo_failures) > 0) {
   print(loo_failures)
 }
 
-# Summary
-cat("\n  LOO summary (IV count, TF):\n")
-loo_tf <- loo_results[dv == "tf" & spec == "iv_count"]
-cat(sprintf("    Full-sample coef: %.6f\n",
-            coef(all_models[["iv_count_tf"]])["fit_escaped_area_km2"]))
-cat(sprintf("    States fitted: %d / %d\n", nrow(loo_tf), length(states)))
-if (nrow(loo_tf) > 0) {
-  cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf$coef_escaped), max(loo_tf$coef_escaped)))
-} else {
-  cat("    LOO range: no successful fits\n")
-}
-if (nrow(loo_tf) == length(states)) {
-  cat(sprintf("    All significant at .05: %s\n", all(loo_tf$pval_escaped < 0.05)))
-} else {
-  cat(sprintf("    All significant at .05: not evaluated (%d of %d state fits missing)\n",
-              length(states) - nrow(loo_tf), length(states)))
-}
-cat(sprintf("    States where p > .05: %s\n",
-            paste(loo_tf[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
-if (nrow(loo_tf[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
+# Summary (TF and UE). Leave-one-state-out is an influence check: it shows
+# whether one state drives the estimate; it does not test identification (C-125).
+for (lab in c("tf", "ue")) {
+  cat(sprintf("\n  LOO summary (IV count, %s):\n", toupper(lab)))
+  loo_c <- loo_results[dv == lab & spec == "iv_count"]
+  cat(sprintf("    Full-sample coef: %.6f\n",
+              coef(all_models[[paste0("iv_count_", lab)]])["fit_escaped_area_km2"]))
+  cat(sprintf("    States fitted: %d / %d\n", nrow(loo_c), length(states)))
+  if (nrow(loo_c) > 0) {
+    cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_c$coef_escaped), max(loo_c$coef_escaped)))
+  } else {
+    cat("    LOO range: no successful fits\n")
+  }
+  if (nrow(loo_c) == length(states)) {
+    cat(sprintf("    All significant at .05: %s\n", all(loo_c$pval_escaped < 0.05)))
+  } else {
+    cat(sprintf("    All significant at .05: not evaluated (%d of %d state fits missing)\n",
+                length(states) - nrow(loo_c), length(states)))
+  }
+  cat(sprintf("    States where p > .05: %s\n",
+              paste(loo_c[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
+  if (nrow(loo_c[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 
-cat("\n  LOO summary (IV binary, TF):\n")
-loo_tf_b <- loo_results[dv == "tf" & spec == "iv_binary"]
-cat(sprintf("    States fitted: %d / %d\n", nrow(loo_tf_b), length(states)))
-if (nrow(loo_tf_b) > 0) {
-  cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_tf_b$coef_escaped), max(loo_tf_b$coef_escaped)))
-} else {
-  cat("    LOO range: no successful fits\n")
+  cat(sprintf("\n  LOO summary (IV binary, %s):\n", toupper(lab)))
+  loo_b <- loo_results[dv == lab & spec == "iv_binary"]
+  cat(sprintf("    States fitted: %d / %d\n", nrow(loo_b), length(states)))
+  if (nrow(loo_b) > 0) {
+    cat(sprintf("    LOO range: [%.6f, %.6f]\n", min(loo_b$coef_escaped), max(loo_b$coef_escaped)))
+  } else {
+    cat("    LOO range: no successful fits\n")
+  }
+  cat(sprintf("    States where p > .05: %s\n",
+              paste(loo_b[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
+  if (nrow(loo_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 }
-cat(sprintf("    States where p > .05: %s\n",
-            paste(loo_tf_b[pval_escaped >= 0.05, state_dropped], collapse = ", ")))
-if (nrow(loo_tf_b[pval_escaped >= 0.05]) == 0) cat("      (none)\n")
 
 # Save robust models
 saveRDS(robust_models, file.path(OUT_DIR, "robust_models.rds"))

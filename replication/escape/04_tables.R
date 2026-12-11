@@ -443,7 +443,7 @@ if (file.exists(loo_file)) {
     "\\begin{table}[htbp]",
     "\\centering",
     "\\begin{threeparttable}",
-    "\\caption{Leave-One-Out IV Results by State}",
+    "\\caption{Leave-One-State-Out Influence Check: IV Results}",
     "\\label{tab:loo_state}",
     "\\begin{tabular}{lcccc}",
     "\\toprule",
@@ -454,14 +454,18 @@ if (file.exists(loo_file)) {
   )
 
   states <- sort(unique(loo$state_dropped))
-  for (st in states) {
-    row_c <- loo[state_dropped == st & dv == "tf" & spec == "iv_count"]
-    row_b <- loo[state_dropped == st & dv == "tf" & spec == "iv_binary"]
-    if (nrow(row_c) > 0 & nrow(row_b) > 0) {
-      tex_lines <- c(tex_lines, sprintf(
-        "%d & %.4f & %.3f & %.4f & %.3f \\\\",
-        st, row_c$coef_escaped, row_c$pval_escaped,
-        row_b$coef_escaped, row_b$pval_escaped))
+  panel_titles <- c(tf = "Panel A: TF", ue = "Panel B: UE")
+  for (lab in c("tf", "ue")) {
+    tex_lines <- c(tex_lines, sprintf("\\multicolumn{5}{l}{\\textit{%s}} \\\\", panel_titles[[lab]]))
+    for (st in states) {
+      row_c <- loo[state_dropped == st & dv == lab & spec == "iv_count"]
+      row_b <- loo[state_dropped == st & dv == lab & spec == "iv_binary"]
+      if (nrow(row_c) > 0 & nrow(row_b) > 0) {
+        tex_lines <- c(tex_lines, sprintf(
+          "%d & %.4f & %.3f & %.4f & %.3f \\\\",
+          st, row_c$coef_escaped, row_c$pval_escaped,
+          row_b$coef_escaped, row_b$pval_escaped))
+      }
     }
   }
 
@@ -471,7 +475,8 @@ if (file.exists(loo_file)) {
     "\\begin{tablenotes}[flushleft]",
     "\\small",
     "\\item \\textit{Notes:} Each row drops one state (first 2 digits of municipality code).",
-    "Dependent variable: trafficking count / binary.",
+    "An influence check: shows whether a single state drives the estimate; not a test of identification.",
+    "Dependent variables: TF (Panel A) and UE (Panel B), count / binary.",
     "Two-way clustering on municipality and year-quarter.",
     "Municipality and year-quarter fixed effects included.",
     "\\end{tablenotes}",
