@@ -2,7 +2,8 @@
 # 03_stress_test.R â Measurement Perturbation via stressTestR
 # =============================================================================
 # Expects: merged_esc, count_dvs, binary_dvs, OUT_DIR, STRESS_REP from master.R
-# Perturbs BOTH treatment (escaped_area_km2) AND outcome variables separately
+# Parts A-B (stressTestR): treatment and outcome noise on the naive models.
+# Parts C-D (hand-coded): S1 and R6 on the reduced form and total-fire IV.
 # =============================================================================
 
 cat("\n\n============================================\n")
@@ -341,27 +342,32 @@ fwrite(tp_summary, file.path(OUT_DIR, "stress_tipping_summary.csv"))
 cat("\nTipping-point summary saved.\n")
 
 # =============================================================================
-# PART C: S1 - CLASSICAL NOISE IN WITHIN-MUNICIPALITY SD UNITS, PERTURBING THE
-#         REDUCED FORM AND THE TOTAL-FIRE IV (C-118; robustness plan S1)
+# PART C: S1 - NOISE IN VPD (WITHIN-MUNICIPALITY SD UNITS) AND FALSE-NEGATIVE
+#         OUTCOME ERROR, PERTURBING THE REDUCED FORM AND THE TOTAL-FIRE IV
+#         (C-118; robustness plan S1, round-2 redesign)
 # =============================================================================
 # Hand-coded replication loops (no stressTestR internals needed). Perturbations,
 # one variable at a time, each replication on a fresh copy of the data:
-#   treat_noise : total_fire_area_km2 + N(0, (k * sd_w)^2) -> total-fire IV
-#                 (the reduced form does not use the treatment, so it is unchanged)
-#   count_noise : each count outcome + N(0, (k * sd_w)^2), no floor -> RF and total-fire IV
-#   binary_flip : each binary outcome value flipped 0 <-> 1 with probability r -> RF and total-fire IV
-# sd_w = SD of (x - municipality mean of x). k in S1_K_GRID, r in S1_FLIP_GRID.
-# Grid value 0 is the unperturbed baseline (fitted once).
-# Per grid point: share of replications with p >= .05 (significance lost), with
-# the sign opposite to the baseline, and with |beta| < 50% of |baseline beta|.
-# Tipping value = first grid value where a share reaches 0.5, else
-# "not found in [0, max grid]". Stops if < 95% of fits succeed at any grid point.
-# Expected cost on Roar: ~11,500 multi-outcome fits on ~290k rows at 1-2 s each,
-# about 3-6 h single-threaded with S1_REP = 500.
-cat("\n--- PART C: S1 NOISE IN WITHIN-MUNI SD UNITS (RF and total-fire IV) ---\n")
+#   vpd_noise  : vpd_max_q + N(0, (k * sd_w)^2), sd_w = SD of (VPD - municipality
+#                mean of VPD), k in S1_K_GRID -> RF and total-fire IV, all outcomes
+#   count_thin : each count outcome binomially thinned, count ~ Bin(count, 1 - r)
+#                (false negatives only), r in S1_FN_GRID -> RF and total-fire IV
+#   binary_fn  : each positive binary outcome set to 0 with probability r
+#                (false negatives only), r in S1_FN_GRID -> RF and total-fire IV
+# No treatment perturbation (dropped in round 2). Grid value 0 is the
+# unperturbed baseline (fitted once).
+# Per grid point: mean estimate / baseline, share of replications with
+# p >= .05 (significance lost), with the sign opposite to the baseline, and
+# with |beta| < 50% of |baseline beta|. Tipping value = first grid value where a
+# share reaches 0.5, else "not found in [0, max grid]". Stops if < 95% of fits
+# succeed at any grid point. Baselines that are already not significant are
+# flagged (their "not significant" tipping value is vacuous).
+# Expected cost on Roar: (5 + 4 + 4) x S1_REP x 2 multi-outcome fits on ~290k
+# rows at 1-2 s each, about 4-7 h single-threaded with S1_REP = 500.
+cat("\n--- PART C: S1 VPD NOISE (within-muni SD units) AND FALSE-NEGATIVE OUTCOME ERROR (RF and total-fire IV) ---\n")
 
-S1_K_GRID    <- c(0, 0.1, 0.25, 0.5, 1, 2)
-S1_FLIP_GRID <- c(0, 0.01, 0.02, 0.05, 0.1)
+S1_K_GRID  <- c(0, 0.1, 0.25, 0.5, 1, 2)
+S1_FN_GRID <- c(0, 0.05, 0.1, 0.2, 0.3)
 
 st_fml_rf <- function(dvs) as.formula(paste0("c(", paste(dvs, collapse = ", "), ") ~ vpd_max_q | code_muni + yq"))
 st_fml_iv <- function(dvs) as.formula(paste0("c(", paste(dvs, collapse = ", "),
@@ -376,17 +382,21 @@ st_fit <- function(fml, d) {
 
 s1_cols <- unique(c("code_muni", "yq", "vpd_max_q", "total_fire_area_km2", count_dvs, binary_dvs))
 s1_dt <- copy(merged_esc[, ..s1_cols])
-for (v in count_dvs) s1_dt[, (v) := as.numeric(get(v))]
-sd_within <- c()
-for (v in c("total_fire_area_km2", count_dvs)) {
-  sd_within[v] <- sd(s1_dt[[v]] - ave(s1_dt[[v]], s1_dt$code_muni))
+for (v in count_dvs) {
+  if (any(s1_dt[[v]] < 0) || any(s1_dt[[v]] != round(s1_dt[[v]]))) stop(sprintf("S1: %s is not a non-negative integer count; binomial thinning undefined", v))
+  s1_dt[, (v) := as.integer(get(v))]
 }
-cat("  Within-municipality SDs:\n"); print(round(sd_within, 6))
+for (v in binary_dvs) {
+  if (!all(s1_dt[[v]] %in% c(0, 1))) stop(sprintf("S1: %s is not 0/1", v))
+  s1_dt[, (v) := as.integer(get(v))]
+}
+sd_within <- c(vpd_max_q = sd(s1_dt$vpd_max_q - ave(s1_dt$vpd_max_q, s1_dt$code_muni)))
+cat("  Within-municipality SD of VPD:\n"); print(round(sd_within, 6))
 
 s1_specs <- list(
-  list(pert = "treat_noise", grid = S1_K_GRID,    dvs = c(count_dvs, binary_dvs), est = c("iv_total")),
-  list(pert = "count_noise", grid = S1_K_GRID,    dvs = count_dvs,                est = c("rf", "iv_total")),
-  list(pert = "binary_flip", grid = S1_FLIP_GRID, dvs = binary_dvs,               est = c("rf", "iv_total")))
+  list(pert = "vpd_noise",  grid = S1_K_GRID,  dvs = c(count_dvs, binary_dvs), est = c("rf", "iv_total")),
+  list(pert = "count_thin", grid = S1_FN_GRID, dvs = count_dvs,                est = c("rf", "iv_total")),
+  list(pert = "binary_fn",  grid = S1_FN_GRID, dvs = binary_dvs,               est = c("rf", "iv_total")))
 
 s1_draws <- data.table(perturbation = character(), grid_value = numeric(), rep = integer(),
                        estimator = character(), dv = character(), estimate = numeric(),
@@ -400,14 +410,14 @@ for (sp in s1_specs) {
     for (rp in seq_len(n_rep)) {
       d <- copy(s1_dt)
       if (g > 0) {
-        if (sp$pert == "treat_noise") {
-          d[, total_fire_area_km2 := total_fire_area_km2 + rnorm(.N, 0, g * sd_within[["total_fire_area_km2"]])]
-        } else if (sp$pert == "count_noise") {
-          for (v in count_dvs) set(d, j = v, value = d[[v]] + rnorm(nrow(d), 0, g * sd_within[[v]]))
+        if (sp$pert == "vpd_noise") {
+          d[, vpd_max_q := vpd_max_q + rnorm(.N, 0, g * sd_within[["vpd_max_q"]])]
+        } else if (sp$pert == "count_thin") {
+          for (v in count_dvs) set(d, j = v, value = rbinom(nrow(d), size = d[[v]], prob = 1 - g))
         } else {
           for (v in binary_dvs) {
-            flip <- runif(nrow(d)) < g
-            set(d, j = v, value = ifelse(flip, 1L - d[[v]], d[[v]]))
+            del <- d[[v]] == 1L & runif(nrow(d)) < g
+            set(d, j = v, value = ifelse(del, 0L, d[[v]]))
           }
         }
       }
@@ -432,7 +442,8 @@ saveRDS(list(draws = s1_draws, failures = s1_fail, sd_within = sd_within, seed =
 # Summaries against each (perturbation, estimator, dv) baseline (grid value 0)
 s1_summary <- data.table(perturbation = character(), estimator = character(), dv = character(),
                          grid_value = numeric(), n_valid = integer(), n_rep = integer(),
-                         baseline_estimate = numeric(), baseline_p = numeric(), mean_estimate = numeric(),
+                         baseline_estimate = numeric(), baseline_p = numeric(), baseline_sig = logical(),
+                         mean_estimate = numeric(), mean_over_baseline = numeric(),
                          share_not_sig = numeric(), share_sign_flip = numeric(), share_below_half = numeric())
 for (sp in s1_specs) {
   for (est in sp$est) {
@@ -450,7 +461,8 @@ for (sp in s1_specs) {
         s1_summary <- rbind(s1_summary, data.table(
           perturbation = sp$pert, estimator = est, dv = v, grid_value = g,
           n_valid = nrow(dr), n_rep = n_rep, baseline_estimate = b0, baseline_p = base_row$p_value,
-          mean_estimate = mean(dr$estimate),
+          baseline_sig = base_row$p_value < 0.05,
+          mean_estimate = mean(dr$estimate), mean_over_baseline = mean(dr$estimate) / b0,
           share_not_sig = mean(dr$p_value >= 0.05),
           share_sign_flip = mean(sign(dr$estimate) != sign(b0)),
           share_below_half = mean(abs(dr$estimate) < 0.5 * abs(b0))))
@@ -459,7 +471,8 @@ for (sp in s1_specs) {
   }
 }
 s1_tipping <- data.table(perturbation = character(), estimator = character(), dv = character(),
-                         criterion = character(), tipping = character(), baseline_p = numeric())
+                         criterion = character(), tipping = character(), baseline_p = numeric(),
+                         baseline_sig = logical())
 for (key in unique(paste(s1_summary$perturbation, s1_summary$estimator, s1_summary$dv, sep = "|"))) {
   parts <- strsplit(key, "|", fixed = TRUE)[[1]]
   ss <- s1_summary[perturbation == parts[1] & estimator == parts[2] & dv == parts[3]][order(grid_value)]
@@ -468,12 +481,14 @@ for (key in unique(paste(s1_summary$perturbation, s1_summary$estimator, s1_summa
     s1_tipping <- rbind(s1_tipping, data.table(
       perturbation = parts[1], estimator = parts[2], dv = parts[3], criterion = crit,
       tipping = if (length(hit) > 0) sprintf("%g", min(hit)) else sprintf("not found in [0, %g]", max(ss$grid_value)),
-      baseline_p = ss$baseline_p[1]))
+      baseline_p = ss$baseline_p[1], baseline_sig = ss$baseline_sig[1]))
   }
 }
+cat("  S1 summary (mean estimate / baseline and share not significant, by grid value):\n")
+print(s1_summary[grid_value > 0, .(perturbation, estimator, dv, grid_value, mean_over_baseline, share_not_sig, baseline_sig)])
 cat("  S1 tipping values (first grid value where >= 50% of replications meet the criterion):\n")
 print(s1_tipping)
-if (any(s1_tipping$baseline_p >= 0.05)) {
+if (any(!s1_tipping$baseline_sig)) {
   cat("  NOTE: some baselines are not significant at .05; their 'not significant' tipping values are vacuous.\n")
 }
 fwrite(s1_summary, file.path(OUT_DIR, "stress_s1_summary.csv"))
@@ -482,32 +497,43 @@ fwrite(s1_tipping, file.path(OUT_DIR, "stress_s1_tipping.csv"))
 # =============================================================================
 # PART D: R6 - SYSTEMATIC MEASUREMENT-ERROR INJECTION (C-118; robustness plan R6)
 # =============================================================================
-# Implemented:
+# Processes (round-2 decisions):
 #   P2 fire-induced detection: for TF and UE separately, each positive
 #      muni-quarter is deleted (count and binary set to 0) with probability
-#      delta * F(total_fire_area_km2), F = empirical CDF over the sample.
+#      delta * F, F = 0 when total_fire_area_km2 == 0, otherwise the empirical
+#      CDF of total_fire_area_km2 over the rows with fire > 0.
 #   P4 raid start-date misdating: for TF and UE separately, each positive
 #      muni-quarter is moved to quarter t-1 or t+1 (equal odds) of the same
 #      municipality with probability delta; if that quarter is not in the
 #      sample the event stays. Counts add at the destination; binary = count > 0.
-# Not implemented (need a decision, see the fixer report): P1 (misclassification
-# tied to CAR coverage: reverse move for "small-parcel" municipalities has no
-# data or threshold; normalisation of w undefined) and P3 (enforcement-capacity
-# under-reporting: reference location and distance scaling undefined).
+#   P1 escape misclassification, forward move only: escaped scars are
+#      reclassified as contained by binomial thinning of the escaped-scar count,
+#      k ~ Bin(n_escaped_scars, delta * w), w = (1 - car_cov_share) *
+#      (1 + 1[year < 2014]) / 2 in [0, 1]; escaped area moves to contained in
+#      proportion k / n_escaped_scars (equal area per scar). Total fire area is
+#      unchanged, so the RF and total-fire IV are invariant: only the
+#      horse-race Wald statistic is computed. Coverage from
+#      car_coverage_by_muni.csv (DIAG_DIR); NA or missing coverage is treated
+#      as not covered (car_cov_share = 0, as in CHECK 4B). SKIPPED if the file
+#      is absent. Runs last; if it cannot run, the reason is saved and the
+#      script stops at the end, after P2 and P4 are saved.
+#   P3 (enforcement-capacity under-reporting) is DROPPED: no municipality
+#      centroids or office locations in the panel (robustness plan R6).
 # Statistics per replication: RF and total-fire IV (count, binary; TF, UE) and
 # the horse-race Wald p (beta_esc = beta_con; OLS with uncovered area).
 # Criteria (plan R6): CI covers 0 (p >= .05), sign flip, |beta| < 50% of
 # baseline, each in >= 50% of replications; Wald: significance status differs
 # from baseline in >= 50%. Stops if > 5% of fits fail at a grid point.
-# Expected cost on Roar: 9 stochastic grid points x R6_REP = 200 x 3 multi-
-# outcome fits on ~290k rows, about 1.5-3 h single-threaded.
-cat("\n--- PART D: R6 SYSTEMATIC INJECTION (P2 fire-induced detection, P4 date misdating) ---\n")
-cat("  P1 and P3 NOT implemented: their definitions need a decision (see report).\n")
+# Expected cost on Roar: (5 + 4) stochastic grid points x R6_REP = 200 x 3
+# multi-outcome fits, plus 7 x 200 x 1 fits for P1, on ~290k rows, about
+# 2-4 h single-threaded.
+cat("\n--- PART D: R6 SYSTEMATIC INJECTION (P2 fire-induced detection, P4 date misdating, P1 escape misclassification) ---\n")
+cat("  P3 DROPPED: no municipality centroids / office locations to define enforcement distance.\n")
 
 r6_fams <- sub("_count", "", count_dvs)
 r6_dvs <- c(count_dvs, binary_dvs)
 r6_cols <- unique(c("code_muni", "year", "quarter", "yq", "vpd_max_q", "total_fire_area_km2",
-                    "escaped_area_km2", "contained_area_km2", "uncovered_area_km2", r6_dvs))
+                    "escaped_area_km2", "contained_area_km2", "uncovered_area_km2", "n_escaped_scars", r6_dvs))
 r6_dt <- copy(merged_esc[, ..r6_cols])
 for (fam in r6_fams) {
   cnt <- paste0(fam, "_count"); bin <- paste0(fam, "_binary")
@@ -518,12 +544,44 @@ for (fam in r6_fams) {
 }
 r6_dt[, t_index := year * 4L + quarter]
 r6_key <- paste(r6_dt$code_muni, r6_dt$t_index)
-r6_fire_q <- ecdf(r6_dt$total_fire_area_km2)(r6_dt$total_fire_area_km2)
+# P2 detection weight: 0 without fire, ECDF over fire > 0 rows otherwise
+r6_fire_q <- rep(0, nrow(r6_dt))
+fire_pos <- r6_dt$total_fire_area_km2 > 0
+if (any(fire_pos)) r6_fire_q[fire_pos] <- ecdf(r6_dt$total_fire_area_km2[fire_pos])(r6_dt$total_fire_area_km2[fire_pos])
 r6_fml_hr <- as.formula(paste0("c(", paste(r6_dvs, collapse = ", "),
                                ") ~ escaped_area_km2 + contained_area_km2 + uncovered_area_km2 | code_muni + yq"))
 
-r6_specs <- list(list(proc = "P2", grid = c(0, 0.05, 0.1, 0.2, 0.3, 0.5), bound = "D4/R4 (pending)"),
-                 list(proc = "P4", grid = c(0, 0.1, 0.2, 0.3, 0.5),       bound = "0.2"))
+# P1 inputs
+p1_problem <- NULL
+r6_w <- NULL
+cov_file_r6 <- file.path(DIAG_DIR, "car_coverage_by_muni.csv")
+if (!file.exists(cov_file_r6)) {
+  cat(sprintf("  P1 SKIPPED: %s not found (produced by diagnostics/02_car_coverage.py on Roar).\n", cov_file_r6))
+} else {
+  cov_r6 <- fread(cov_file_r6)
+  if (!all(c("code_muni", "car_cov_share") %in% names(cov_r6))) stop(sprintf("%s lacks code_muni / car_cov_share columns", cov_file_r6))
+  cov_r6 <- cov_r6[, .(code_muni = as.integer(code_muni), car_cov_share = as.numeric(car_cov_share))]
+  if (anyDuplicated(cov_r6$code_muni)) stop("car_coverage_by_muni.csv has duplicate municipality codes")
+  if (any(cov_r6$car_cov_share < 0 | cov_r6$car_cov_share > 1, na.rm = TRUE)) stop("car_coverage_by_muni.csv: car_cov_share outside [0, 1]")
+  cov_vec <- cov_r6$car_cov_share[match(r6_dt$code_muni, cov_r6$code_muni)]
+  cat(sprintf("  P1: rows with NA or missing coverage (treated as not covered): %d / %d\n", sum(is.na(cov_vec)), nrow(r6_dt)))
+  cov_vec[is.na(cov_vec)] <- 0
+  r6_w <- (1 - cov_vec) * (1 + as.numeric(r6_dt$year < 2014)) / 2
+  n_bad_scars <- sum(r6_dt$escaped_area_km2 > 0 & r6_dt$n_escaped_scars < 1)
+  if (n_bad_scars > 0) {
+    p1_problem <- sprintf("P1 not run: %d rows with escaped area > 0 but n_escaped_scars < 1 (scar-level thinning undefined)", n_bad_scars)
+    cat(sprintf("  %s\n", p1_problem))
+    r6_w <- NULL
+  }
+  rm(cov_r6, cov_vec)
+}
+
+r6_specs <- list(list(proc = "P2", grid = c(0, 0.05, 0.1, 0.2, 0.3, 0.5), bound = "D4/R4 (pending)", stats = c("rf", "iv_total", "hr_wald")),
+                 list(proc = "P4", grid = c(0, 0.1, 0.2, 0.3, 0.5),       bound = "0.2",             stats = c("rf", "iv_total", "hr_wald")))
+if (!is.null(r6_w)) {
+  r6_specs[[3]] <- list(proc = "P1", grid = c(0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1), bound = "D7 share (pending)",
+                        stats = c("hr_wald"))
+}
 
 r6_draws <- data.table(process = character(), delta = numeric(), rep = integer(), statistic = character(),
                        dv = character(), estimate = numeric(), std_error = numeric(), p_value = numeric())
@@ -535,7 +593,12 @@ for (sp in r6_specs) {
     n_rep <- if (delta == 0) 1L else R6_REP
     for (rp in seq_len(n_rep)) {
       d <- copy(r6_dt)
-      if (delta > 0) {
+      if (delta > 0 && sp$proc == "P1") {
+        k_move <- rbinom(nrow(d), size = as.integer(d$n_escaped_scars), prob = delta * r6_w)
+        moved <- ifelse(d$n_escaped_scars > 0, d$escaped_area_km2 * k_move / pmax(d$n_escaped_scars, 1), 0)
+        set(d, j = "escaped_area_km2", value = d$escaped_area_km2 - moved)
+        set(d, j = "contained_area_km2", value = d$contained_area_km2 + moved)
+      } else if (delta > 0) {
         for (fam in r6_fams) {
           cnt <- paste0(fam, "_count"); bin <- paste0(fam, "_binary")
           newc <- d[[cnt]]
@@ -558,7 +621,7 @@ for (sp in r6_specs) {
           set(d, j = bin, value = as.integer(newc > 0))
         }
       }
-      for (stat in c("rf", "iv_total", "hr_wald")) {
+      for (stat in sp$stats) {
         if (stat == "hr_wald") {
           m <- tryCatch(feols(r6_fml_hr, data = d, cluster = ~code_muni + yq), error = function(e) NULL)
           res <- NULL
@@ -593,10 +656,11 @@ saveRDS(list(draws = r6_draws, failures = r6_fail, seed = 123L), file.path(OUT_D
 
 r6_summary <- data.table(process = character(), statistic = character(), dv = character(), delta = numeric(),
                          n_valid = integer(), n_rep = integer(), baseline_estimate = numeric(), baseline_p = numeric(),
-                         mean_estimate = numeric(), share_ci_covers_0 = numeric(), share_sign_flip = numeric(),
+                         baseline_sig = logical(), mean_estimate = numeric(), mean_over_baseline = numeric(),
+                         share_ci_covers_0 = numeric(), share_sign_flip = numeric(),
                          share_below_half = numeric(), share_sig_status_change = numeric())
 for (sp in r6_specs) {
-  for (stat in c("rf", "iv_total", "hr_wald")) {
+  for (stat in sp$stats) {
     for (v in r6_dvs) {
       base_row <- r6_draws[process == sp$proc & statistic == stat & dv == v & delta == 0]
       if (nrow(base_row) != 1) stop(sprintf("R6: baseline fit missing for %s / %s / %s", sp$proc, stat, v))
@@ -609,8 +673,8 @@ for (sp in r6_specs) {
         }
         r6_summary <- rbind(r6_summary, data.table(
           process = sp$proc, statistic = stat, dv = v, delta = dl, n_valid = nrow(dr), n_rep = n_rep,
-          baseline_estimate = base_row$estimate, baseline_p = base_row$p_value,
-          mean_estimate = mean(dr$estimate),
+          baseline_estimate = base_row$estimate, baseline_p = base_row$p_value, baseline_sig = base_row$p_value < 0.05,
+          mean_estimate = mean(dr$estimate), mean_over_baseline = mean(dr$estimate) / base_row$estimate,
           share_ci_covers_0 = mean(dr$p_value >= 0.05),
           share_sign_flip = mean(sign(dr$estimate) != sign(base_row$estimate)),
           share_below_half = mean(abs(dr$estimate) < 0.5 * abs(base_row$estimate)),
@@ -620,9 +684,10 @@ for (sp in r6_specs) {
   }
 }
 r6_tipping <- data.table(process = character(), statistic = character(), dv = character(), criterion = character(),
-                         tipping_delta = character(), plausibility_bound = character(), baseline_p = numeric())
+                         tipping_delta = character(), plausibility_bound = character(), baseline_p = numeric(),
+                         baseline_sig = logical())
 for (sp in r6_specs) {
-  for (stat in c("rf", "iv_total", "hr_wald")) {
+  for (stat in sp$stats) {
     crits <- if (stat == "hr_wald") c("share_sig_status_change") else c("share_ci_covers_0", "share_sign_flip", "share_below_half")
     for (v in r6_dvs) {
       ss <- r6_summary[process == sp$proc & statistic == stat & dv == v][order(delta)]
@@ -631,15 +696,24 @@ for (sp in r6_specs) {
         r6_tipping <- rbind(r6_tipping, data.table(
           process = sp$proc, statistic = stat, dv = v, criterion = crit,
           tipping_delta = if (length(hit) > 0) sprintf("%g", min(hit)) else sprintf("not found in [0, %g]", max(sp$grid)),
-          plausibility_bound = sp$bound, baseline_p = ss$baseline_p[1]))
+          plausibility_bound = sp$bound, baseline_p = ss$baseline_p[1], baseline_sig = ss$baseline_sig[1]))
       }
     }
   }
 }
+cat("  R6 summary (mean estimate / baseline and share CI covers 0, by delta):\n")
+print(r6_summary[delta > 0, .(process, statistic, dv, delta, mean_over_baseline, share_ci_covers_0, baseline_sig)])
 cat("  R6 tipping deltas (observed grid crossings; >= 50% of replications):\n")
 print(r6_tipping)
+if (any(!r6_tipping$baseline_sig)) {
+  cat("  NOTE: some R6 baselines are not significant at .05; their 'CI covers 0' tipping values are vacuous.\n")
+}
 fwrite(r6_summary, file.path(OUT_DIR, "stress_r6_summary.csv"))
 fwrite(r6_tipping, file.path(OUT_DIR, "stress_r6_tipping.csv"))
+if (!is.null(p1_problem)) {
+  saveRDS(p1_problem, file.path(OUT_DIR, "stress_r6_p1_problem.rds"))
+  stop(sprintf("R6: %s (P2 and P4 results saved)", p1_problem))
+}
 cat("  R6 done.\n")
 
 cat("\n=== 03_stress_test.R complete ===\n")

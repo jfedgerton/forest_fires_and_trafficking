@@ -837,55 +837,102 @@ if (file.exists(tp_file)) {
 }
 
 # =============================================================================
-# TABLE 15: S1 NOISE IN WITHIN-MUNI SD UNITS (RF, TOTAL-FIRE IV) (C-118)
-# TABLE 16: R6 SYSTEMATIC INJECTION (P2, P4) (C-118)
+# TABLE 15: S1 VPD NOISE AND FALSE-NEGATIVE OUTCOME ERROR (RF, TOTAL-FIRE IV) (C-118)
+# TABLE 16: R6 SYSTEMATIC INJECTION (P1, P2, P4; P3 dropped) (C-118)
 # =============================================================================
-cat("\n--- TABLES 15-16: S1 AND R6 TIPPING VALUES ---\n")
+cat("\n--- TABLES 15-16: S1 AND R6 ---\n")
 
 crit_label <- c(share_not_sig = "not significant", share_ci_covers_0 = "CI covers 0",
                 share_sign_flip = "sign flip", share_below_half = "$|\\beta| < 0.5|\\beta_0|$",
                 share_sig_status_change = "significance status changes")
+ns_flag <- function(sig) if (isTRUE(sig)) "" else " (baseline n.s.)"
 s1_file <- file.path(OUT_DIR, "stress_s1_tipping.csv")
+s1s_file <- file.path(OUT_DIR, "stress_s1_summary.csv")
 if (file.exists(s1_file)) {
   s1t <- fread(s1_file)
+  if (!("baseline_sig" %in% names(s1t))) stop("stress_s1_tipping.csv lacks baseline_sig; rerun 03_stress_test.R")
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
-                 "\\caption{S1: Classical Noise in Within-Municipality SD Units (Reduced Form and Total-Fire IV)}",
+                 "\\caption{S1: VPD Noise and False-Negative Outcome Error (Reduced Form and Total-Fire IV): Tipping Values}",
                  "\\label{tab:stress_s1}", "\\begin{tabular}{lllll}", "\\toprule",
                  "Perturbation & Estimator & Outcome & Criterion & Tipping value \\\\", "\\midrule")
   for (r in seq_len(nrow(s1t))) {
-    tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %s & %s \\\\",
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %s & %s \\\\",
       gsub("_", " ", s1t$perturbation[r]), gsub("_", " ", s1t$estimator[r]), gsub("_", "\\\\_", s1t$dv[r]),
-      crit_label[[s1t$criterion[r]]], s1t$tipping[r]))
+      ns_flag(s1t$baseline_sig[r]), crit_label[[s1t$criterion[r]]], s1t$tipping[r]))
   }
   tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
-    "\\item \\textit{Notes:} Noise SD in multiples of the within-municipality SD (treatment, count outcomes);",
-    "binary outcomes flipped with the stated probability. Tipping value: first grid value at which at least",
+    "\\item \\textit{Notes:} vpd noise: VPD plus normal noise with SD $k$ times the within-municipality SD of VPD.",
+    "count thin: each count binomially thinned at rate $r$; binary fn: each positive set to 0 with probability $r$",
+    "(false negatives only). Tipping value: first grid value at which at least",
     sprintf("50\\%% of %d replications meet the criterion; otherwise not found on the grid.", S1_REP),
+    "(baseline n.s.): baseline not significant at 5\\%, so the `not significant' criterion is vacuous.",
     "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
   write_tex(tex_lines, "tab_stress_s1.tex")
+  if (!file.exists(s1s_file)) stop("stress_s1_summary.csv not found; rerun 03_stress_test.R")
+  s1s <- fread(s1s_file)[grid_value > 0]
+  tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
+                 "\\caption{S1: Mean Estimate Relative to Baseline and Share Not Significant}",
+                 "\\label{tab:stress_s1_summary}", "\\begin{tabular}{lllccc}", "\\toprule",
+                 "Perturbation & Estimator & Outcome & Grid value & Mean / baseline & Share not significant \\\\", "\\midrule")
+  for (r in seq_len(nrow(s1s))) {
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %g & %.3f & %.3f \\\\",
+      gsub("_", " ", s1s$perturbation[r]), gsub("_", " ", s1s$estimator[r]), gsub("_", "\\\\_", s1s$dv[r]),
+      ns_flag(s1s$baseline_sig[r]), s1s$grid_value[r], s1s$mean_over_baseline[r], s1s$share_not_sig[r]))
+  }
+  tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
+    sprintf("\\item \\textit{Notes:} Mean over %d replications of the perturbed estimate divided by the baseline estimate,", S1_REP),
+    "and share of replications with $p \\geq .05$. (baseline n.s.): baseline already not significant at 5\\%.",
+    "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
+  write_tex(tex_lines, "tab_stress_s1_summary.tex")
 } else {
   cat("  stress_s1_tipping.csv not found; skipping.\n")
 }
 
 r6_file <- file.path(OUT_DIR, "stress_r6_tipping.csv")
+r6s_file <- file.path(OUT_DIR, "stress_r6_summary.csv")
+r6_note <- c("P2: positive rescue quarters deleted with probability $\\delta F$, $F = 0$ without fire and the",
+             "empirical CDF of total fire area over fire-positive quarters otherwise (fire-induced detection).",
+             "P4: rescue quarters shifted by one quarter with probability $\\delta$ (date misdating).",
+             "P1: escaped scars reclassified as contained by binomial thinning with probability $\\delta w$,",
+             "$w = (1 - \\text{CAR coverage})(1 + 1[\\text{year} < 2014])/2$; total fire is unchanged, so only the",
+             "horse-race Wald test is perturbed (not run if the coverage file is absent).",
+             "P3 (enforcement-capacity under-reporting) dropped: no municipality centroids.")
 if (file.exists(r6_file)) {
   r6t <- fread(r6_file)
+  if (!("baseline_sig" %in% names(r6t))) stop("stress_r6_tipping.csv lacks baseline_sig; rerun 03_stress_test.R")
   tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
-                 "\\caption{R6: Systematic Measurement-Error Injection}",
+                 "\\caption{R6: Systematic Measurement-Error Injection: Tipping Values}",
                  "\\label{tab:stress_r6}", "\\begin{tabular}{llllll}", "\\toprule",
                  "Process & Statistic & Outcome & Criterion & Tipping $\\delta$ & Plausible bound \\\\", "\\midrule")
   for (r in seq_len(nrow(r6t))) {
-    tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %s & %s & %s \\\\",
-      r6t$process[r], gsub("_", " ", r6t$statistic[r]), gsub("_", "\\\\_", r6t$dv[r]),
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %s & %s & %s \\\\",
+      r6t$process[r], gsub("_", " ", r6t$statistic[r]), gsub("_", "\\\\_", r6t$dv[r]), ns_flag(r6t$baseline_sig[r]),
       crit_label[[r6t$criterion[r]]], r6t$tipping_delta[r], r6t$plausibility_bound[r]))
   }
   tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
-    "\\item \\textit{Notes:} P2: positive rescue quarters deleted with probability $\\delta$ times the",
-    "empirical quantile of total fire area (fire-induced detection). P4: rescue quarters shifted by one",
-    "quarter with probability $\\delta$ (date misdating). P1 and P3 not run. Tipping $\\delta$: first grid",
-    sprintf("value at which at least 50\\%% of %d replications meet the criterion.", R6_REP),
+    paste("\\item \\textit{Notes:}", r6_note[1]), r6_note[-1],
+    sprintf("Tipping $\\delta$: first grid value at which at least 50\\%% of %d replications meet the criterion.", R6_REP),
+    "(baseline n.s.): baseline not significant at 5\\%.",
     "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
   write_tex(tex_lines, "tab_stress_r6.tex")
+  if (!file.exists(r6s_file)) stop("stress_r6_summary.csv not found; rerun 03_stress_test.R")
+  r6s <- fread(r6s_file)[delta > 0]
+  tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
+                 "\\caption{R6: Mean Estimate Relative to Baseline and Significance Shares}",
+                 "\\label{tab:stress_r6_summary}", "\\begin{tabular}{lllcccc}", "\\toprule",
+                 "Process & Statistic & Outcome & $\\delta$ & Mean / baseline & Share CI covers 0 & Share sig.\\ status changes \\\\",
+                 "\\midrule")
+  for (r in seq_len(nrow(r6s))) {
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s%s & %g & %.3f & %.3f & %.3f \\\\",
+      r6s$process[r], gsub("_", " ", r6s$statistic[r]), gsub("_", "\\\\_", r6s$dv[r]), ns_flag(r6s$baseline_sig[r]),
+      r6s$delta[r], r6s$mean_over_baseline[r], r6s$share_ci_covers_0[r], r6s$share_sig_status_change[r]))
+  }
+  tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
+    paste("\\item \\textit{Notes:}", r6_note[1]), r6_note[-1],
+    sprintf("Mean over %d replications divided by the baseline; hr wald: escaped minus contained coefficient.", R6_REP),
+    "(baseline n.s.): baseline not significant at 5\\%.",
+    "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
+  write_tex(tex_lines, "tab_stress_r6_summary.tex")
 } else {
   cat("  stress_r6_tipping.csv not found; skipping.\n")
 }
