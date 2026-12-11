@@ -68,6 +68,51 @@ p0 <- summary(lm(tf_count ~ vpd_max_q + fm + fq, data = dd))$coefficients["vpd_m
 check(p0 < 1e-10, sprintf("(b) independent lm test rejects beta0 = 0 (p = %.2e) -> set is non-convex", p0))
 check(any(grepl("unbounded", r$out)), "(b) log reports unbounded")
 
+
+# (d) Round 2: unbounded set whose grid is accepted at ONE edge only (critic's
+#     repro: first-stage p ~ 0.06). Truth: (-Inf, r1] U [r2, Inf); the old code
+#     reported [r2, Inf). Both bounds must be infinite, both tails counted as
+#     components, and the excluded gap reported (extending beyond the grid on
+#     the rejected side).
+set.seed(123)
+dd4 <- CJ(code_muni = 1:90, t = 1:52); dd4[, yq := paste0("Q", t)]
+dd4[, vpd_max_q := rnorm(.N)]; dd4[, e := rnorm(.N)]
+dd4[, tf_count := 0.5 * vpd_max_q + rnorm(.N)]
+fs_p <- function(c0) {
+  dd4[, x := c0 * vpd_max_q + e]
+  pvalue(feols(x ~ vpd_max_q | code_muni + yq, data = dd4, cluster = ~code_muni + yq))[[1]]
+}
+c0 <- uniroot(function(c0) fs_p(c0) - 0.06, c(0, 0.01))$root
+dd4[, escaped_area_km2 := c0 * vpd_max_q + e]
+dd4[, ue_count := tf_count + rnorm(.N)]
+dd4[, tf_binary := as.integer(tf_count > 0)]; dd4[, ue_binary := as.integer(ue_count > 0)]
+dd4[, c("e", "x") := NULL]
+r <- run_ar(dd4)
+a <- r$ar$ar_count_tf
+# Independent of the AR-set code: AR p-values at the grid edges and far outside
+# the grid, refitted directly (the set logic, not the fit, is under test).
+ar_p <- function(b0) {
+  dd4[, y0 := tf_count - b0 * escaped_area_km2]
+  pvalue(feols(y0 ~ vpd_max_q | code_muni + yq, data = dd4, cluster = ~code_muni + yq))[[1]]
+}
+pe_lo <- ar_p(min(a$grid)); pe_hi <- ar_p(max(a$grid))
+p_far_lo <- ar_p(min(a$grid) * 1e4); p_far_hi <- ar_p(max(a$grid) * 1e4)
+check(abs(a$p_limit - 0.06) < 0.002, sprintf("(d) first-stage p ~ 0.06 (got %.4f)", a$p_limit))
+check((pe_lo < 0.05) != (pe_hi < 0.05), sprintf("(d) setup: exactly one grid edge accepted (p_lo %.3f, p_hi %.3f)", pe_lo, pe_hi))
+check(p_far_lo > 0.05 && p_far_hi > 0.05, sprintf("(d) setup: both far tails accepted (p %.3f, %.3f)", p_far_lo, p_far_hi))
+check(isTRUE(a$ci_low == -Inf) && isTRUE(a$ci_high == Inf),
+      sprintf("(d) both bounds infinite (got [%s, %s])", format(a$ci_low), format(a$ci_high)))
+check(isTRUE(a$n_components == 2), sprintf("(d) 2 components counting the off-grid tail (got %s)", format(a$n_components)))
+check(!is.null(a$gap_low) && !is.null(a$gap_high) && is.finite(a$gap_high) && a$gap_low < a$gap_high &&
+        isTRUE(a$gap_beyond_grid_low != a$gap_beyond_grid_high),
+      "(d) excluded gap reported, extending beyond the grid on exactly one side")
+check(!is.null(a$shape) && grepl("gap extends beyond grid", a$shape),
+      sprintf("(d) shape says the gap extends beyond the grid (got '%s')", if (is.null(a$shape)) "NULL" else a$shape))
+# The gap must contain beta0 = 0 (rejected) and must not contain the 2SLS estimate (accepted)
+check(!is.null(a$gap_low) && ar_p(0) < 0.05 && (a$gap_beyond_grid_low || a$gap_low <= 0) && a$gap_high >= 0 &&
+        !(a$point >= a$gap_low && a$point <= a$gap_high),
+      "(d) gap contains the rejected beta0 = 0 and excludes the accepted 2SLS estimate")
+
 # (c) 04 renders infinite limits and the shape (TABLE 12 block)
 env4 <- new.env()
 env4$OUT_DIR <- r$out_dir

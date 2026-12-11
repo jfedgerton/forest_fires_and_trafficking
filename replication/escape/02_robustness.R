@@ -732,11 +732,60 @@ ar_results <- list()
 # Grid: beta_hat +/- 20|beta_hat| with 801 points (same spacing as the former
 # +/- 5|beta_hat|, 200 points). The set shape is flagged (C-004):
 #   unbounded  - AR p-value as |beta0| -> Inf (equal to the first-stage test of
-#                vpd_max_q, same FE and clustering) exceeds .05
+#                vpd_max_q, same FE and clustering) exceeds .05. Then BOTH tails
+#                beyond the grid are accepted, so the bounds are (-Inf, Inf) and
+#                the set is the real line minus the excluded (rejected) gap. The
+#                gap is reported as the hull of rejected grid points; "gap extends
+#                beyond grid" when a grid edge is rejected (the true gap end lies
+#                outside the grid). Off-grid tails count as components.
 #   truncated  - accepted at a grid edge although the first stage rejects
-#   disjoint   - accepted grid points form more than one run
-#   empty      - no accepted grid point
+#   disjoint   - the accepted set has more than one component
+#   empty      - no accepted grid point (bounded case)
 # The full grid and p-values are saved with each set.
+ar_set_summary <- function(grid, pvals, p_limit) {
+  acc <- !is.na(pvals) & pvals > 0.05
+  rej <- !is.na(pvals) & pvals <= 0.05
+  n_on <- sum(rle(acc)$values)
+  unbounded <- !is.na(p_limit) && p_limit > 0.05
+  out <- list(ci_low = NA_real_, ci_high = NA_real_, n_components = n_on,
+              gap_low = NA_real_, gap_high = NA_real_,
+              gap_beyond_grid_low = NA, gap_beyond_grid_high = NA, n_gap_pieces = 0L)
+  shape <- character(0)
+  if (unbounded) {
+    out$ci_low <- -Inf
+    out$ci_high <- Inf
+    # Off-grid tails: separate components when the adjacent grid edge is not accepted
+    out$n_components <- n_on + as.integer(!acc[1]) + as.integer(!acc[length(acc)])
+    shape <- c(shape, "unbounded")
+    if (out$n_components > 1) shape <- c(shape, sprintf("disjoint (%d components)", out$n_components))
+    if (any(rej)) {
+      out$gap_low  <- min(grid[rej])
+      out$gap_high <- max(grid[rej])
+      out$gap_beyond_grid_low  <- !acc[1]
+      out$gap_beyond_grid_high <- !acc[length(acc)]
+      out$n_gap_pieces <- sum(rle(rej)$values)
+      shape <- c(shape, sprintf("excluded gap [%.6g, %.6g]", out$gap_low, out$gap_high))
+      if (out$n_gap_pieces > 1) shape <- c(shape, sprintf("gap has %d pieces on grid (hull shown)", out$n_gap_pieces))
+      side <- if (out$gap_beyond_grid_low && out$gap_beyond_grid_high) "both sides"
+              else if (out$gap_beyond_grid_low) "below" else if (out$gap_beyond_grid_high) "above" else ""
+      if (side != "") shape <- c(shape, sprintf("gap extends beyond grid (%s)", side))
+    } else {
+      shape <- c(shape, "no rejected grid point (entire line on grid)")
+    }
+  } else {
+    if (!any(acc)) {
+      shape <- c(shape, "empty on grid")
+    } else {
+      out$ci_low  <- min(grid[acc])
+      out$ci_high <- max(grid[acc])
+      if (acc[1] || acc[length(acc)]) shape <- c(shape, "truncated at grid edge")
+    }
+    if (n_on > 1) shape <- c(shape, sprintf("disjoint (%d components)", n_on))
+  }
+  if (length(shape) == 0) shape <- "bounded"
+  out$shape <- paste(shape, collapse = "; ")
+  out
+}
 fs_ar_limit <- tryCatch(
   feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
         data = merged_esc, cluster = ~code_muni + yq),
@@ -778,24 +827,11 @@ for (i in seq_along(count_dvs)) {
     merged_esc[, ar_y := NULL]
 
     # AR 95% set: grid values where p > 0.05, with shape flags
-    acc <- !is.na(ar_pvals) & ar_pvals > 0.05
-    n_comp <- sum(rle(acc)$values)
-    unbounded <- !is.na(p_limit) && p_limit > 0.05
-    shape <- character(0)
-    if (!any(acc)) shape <- c(shape, "empty on grid")
-    if (unbounded) shape <- c(shape, "unbounded")
-    if (!unbounded && (acc[1] || acc[length(acc)])) shape <- c(shape, "truncated at grid edge")
-    if (n_comp > 1) shape <- c(shape, sprintf("disjoint (%d components)", n_comp))
-    if (length(shape) == 0) shape <- "bounded"
-    shape <- paste(shape, collapse = "; ")
-    ci_low  <- if (!any(acc)) NA_real_ else if (unbounded && acc[1]) -Inf else min(grid[acc])
-    ci_high <- if (!any(acc)) NA_real_ else if (unbounded && acc[length(acc)]) Inf else max(grid[acc])
+    sm <- ar_set_summary(grid, ar_pvals, p_limit)
     cat(sprintf("  %s count AR 95%% set: [%.6f, %.6f], shape: %s (point est: %.6f; %d NA grid fits)\n",
-                toupper(label), ci_low, ci_high, shape, beta_hat, sum(is.na(ar_pvals))))
-    ar_results[[paste0("ar_count_", label)]] <- list(
-      point = beta_hat, ci_low = ci_low, ci_high = ci_high, shape = shape,
-      n_components = n_comp, p_limit = p_limit, n_na = sum(is.na(ar_pvals)),
-      grid = grid, pvals = ar_pvals)
+                toupper(label), sm$ci_low, sm$ci_high, sm$shape, beta_hat, sum(is.na(ar_pvals))))
+    ar_results[[paste0("ar_count_", label)]] <- c(
+      list(point = beta_hat, p_limit = p_limit, n_na = sum(is.na(ar_pvals)), grid = grid, pvals = ar_pvals), sm)
   }
 
   iv_mod_b <- all_models[[paste0("iv_binary_", label)]]
@@ -819,24 +855,11 @@ for (i in seq_along(count_dvs)) {
     }
     merged_esc[, ar_y := NULL]
 
-    acc_b <- !is.na(ar_pvals_b) & ar_pvals_b > 0.05
-    n_comp_b <- sum(rle(acc_b)$values)
-    unbounded_b <- !is.na(p_limit) && p_limit > 0.05
-    shape_b <- character(0)
-    if (!any(acc_b)) shape_b <- c(shape_b, "empty on grid")
-    if (unbounded_b) shape_b <- c(shape_b, "unbounded")
-    if (!unbounded_b && (acc_b[1] || acc_b[length(acc_b)])) shape_b <- c(shape_b, "truncated at grid edge")
-    if (n_comp_b > 1) shape_b <- c(shape_b, sprintf("disjoint (%d components)", n_comp_b))
-    if (length(shape_b) == 0) shape_b <- "bounded"
-    shape_b <- paste(shape_b, collapse = "; ")
-    ci_low_b  <- if (!any(acc_b)) NA_real_ else if (unbounded_b && acc_b[1]) -Inf else min(grid_b[acc_b])
-    ci_high_b <- if (!any(acc_b)) NA_real_ else if (unbounded_b && acc_b[length(acc_b)]) Inf else max(grid_b[acc_b])
+    sm_b <- ar_set_summary(grid_b, ar_pvals_b, p_limit)
     cat(sprintf("  %s binary AR 95%% set: [%.6f, %.6f], shape: %s (point est: %.6f; %d NA grid fits)\n",
-                toupper(label), ci_low_b, ci_high_b, shape_b, beta_hat_b, sum(is.na(ar_pvals_b))))
-    ar_results[[paste0("ar_binary_", label)]] <- list(
-      point = beta_hat_b, ci_low = ci_low_b, ci_high = ci_high_b, shape = shape_b,
-      n_components = n_comp_b, p_limit = p_limit, n_na = sum(is.na(ar_pvals_b)),
-      grid = grid_b, pvals = ar_pvals_b)
+                toupper(label), sm_b$ci_low, sm_b$ci_high, sm_b$shape, beta_hat_b, sum(is.na(ar_pvals_b))))
+    ar_results[[paste0("ar_binary_", label)]] <- c(
+      list(point = beta_hat_b, p_limit = p_limit, n_na = sum(is.na(ar_pvals_b)), grid = grid_b, pvals = ar_pvals_b), sm_b)
   }
 }
 
