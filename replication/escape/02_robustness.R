@@ -576,9 +576,9 @@ merged_esc[, c("q1","q2","q3","q4","esc_q1","esc_q2","esc_q3","esc_q4") := NULL]
 # =============================================================================
 # CHECK 9: STATE x YEAR-QUARTER FE (appendix / diagnostic only, not headline) (C-103)
 # =============================================================================
-# Reduced form and IV with municipality + state^year-quarter FE, against the
-# baseline municipality + year-quarter FE. Absorbs state-level seasonality in
-# VPD. Appendix check only.
+# Reduced form and total-fire IV with municipality + state^year-quarter FE,
+# against the baseline municipality + year-quarter FE. Absorbs state-level
+# seasonality in VPD. Appendix check only.
 cat("\n--- CHECK 9: STATE x YEAR-QUARTER FE (appendix only) ---\n")
 
 for (i in seq_along(count_dvs)) {
@@ -598,10 +598,10 @@ for (i in seq_along(count_dvs)) {
             data = merged_esc, cluster = ~code_muni + yq),
       error = function(e) { cat("  RF uf^yq error:", e$message, "\n"); NULL })
 
-    # IV (escaped area instrumented by VPD), municipality + state^year-quarter FE;
-    # the baseline IV is iv_<form>_<label> in all_models (01)
-    robust_models[[paste0("ufyq_iv_", form, "_", label)]] <- tryCatch(
-      feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | escaped_area_km2 ~ vpd_max_q")),
+    # Total-fire IV (total_fire_area_km2 instrumented by VPD), municipality +
+    # state^year-quarter FE; the baseline is iv_total_<form>_<label> in all_models (01)
+    robust_models[[paste0("ufyq_ivtot_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | total_fire_area_km2 ~ vpd_max_q")),
             data = merged_esc, cluster = ~code_muni + yq),
       error = function(e) { cat("  IV uf^yq error:", e$message, "\n"); NULL })
   }

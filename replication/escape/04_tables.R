@@ -571,11 +571,11 @@ for (lab in c("tf", "ue")) {
   ufyq_names <- c(paste0("ufyq_rf_base_count_", lab), paste0("ufyq_rf_count_", lab),
                   paste0("ufyq_rf_base_binary_", lab), paste0("ufyq_rf_binary_", lab))
   ufyq_mods <- robust_models[ufyq_names]
-  # Baseline IV from 01 next to the uf^yq IV
-  ufyq_mods[[paste0("iv_count_", lab)]]       <- all_models[[paste0("iv_count_", lab)]]
-  ufyq_mods[[paste0("ufyq_iv_count_", lab)]]  <- robust_models[[paste0("ufyq_iv_count_", lab)]]
-  ufyq_mods[[paste0("iv_binary_", lab)]]      <- all_models[[paste0("iv_binary_", lab)]]
-  ufyq_mods[[paste0("ufyq_iv_binary_", lab)]] <- robust_models[[paste0("ufyq_iv_binary_", lab)]]
+  # Baseline total-fire IV from 01 next to the uf^yq total-fire IV
+  ufyq_mods[[paste0("iv_total_count_", lab)]]    <- all_models[[paste0("iv_total_count_", lab)]]
+  ufyq_mods[[paste0("ufyq_ivtot_count_", lab)]]  <- robust_models[[paste0("ufyq_ivtot_count_", lab)]]
+  ufyq_mods[[paste0("iv_total_binary_", lab)]]   <- all_models[[paste0("iv_total_binary_", lab)]]
+  ufyq_mods[[paste0("ufyq_ivtot_binary_", lab)]] <- robust_models[[paste0("ufyq_ivtot_binary_", lab)]]
   ufyq_mods <- ufyq_mods[!sapply(ufyq_mods, is.null)]
   if (length(ufyq_mods) > 0) {
     et <- etable(ufyq_mods, tex = TRUE,
@@ -585,7 +585,7 @@ for (lab in c("tf", "ue")) {
                  fitstat = ~ n + r2,
                  notes = paste("Appendix diagnostic, not a headline specification. Pairs of columns:",
                                "baseline municipality + year-quarter FE, then municipality + state",
-                               "$\\times$ year-quarter FE. Reduced form (VPD) and IV (escaped area",
+                               "$\\times$ year-quarter FE. Reduced form (VPD) and IV (total fire area",
                                "instrumented by VPD). Two-way clustering on municipality and year-quarter."))
     write_tex(et, sprintf("tab_app_ufyq_%s.tex", lab))
   }
