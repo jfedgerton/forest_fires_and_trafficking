@@ -173,7 +173,13 @@ if (length(iv_mods_tf) > 0) {
 # Romano-Wolf step-down adjusted p-values from a municipality-cluster pairs
 # bootstrap (N_RW draws, seed 123): each draw resamples municipalities with
 # replacement (each copy its own FE and cluster id), refits the family and
-# stores t* = (b* - b_hat) / se* (two-way clustered on copy id and year-quarter).
+# stores t* = (b* - b_hat) / se*. Studentisation (round 3, red-team N1): the
+# observed t and every t* use municipality-only clustering (observed ~code_muni,
+# draws ~boot_id). Two-way (copy id + year-quarter) SEs in the draws let the
+# duplicated copies inflate the year-quarter component, so t* was
+# under-dispersed (sd ~0.6-0.8 on an iid null). RW therefore ignores
+# quarter-level dependence. Stops unless every column sd(t*) is in [0.85, 1.15]
+# and p_rw >= p_unadj (muni-clustered) for the top-ranked hypothesis.
 # p_k = (1 + #{max over remaining hypotheses of |t*| >= |t_(k)|}) / (1 + B_valid),
 # made monotone in the order of |t|. Stops if < 95% of draws are valid.
 # Expected cost on Roar: 2 multi-outcome fits per draw on ~290k rows, about
@@ -209,8 +215,10 @@ for (nm in fam_key$model) {
   if (is.null(all_models[[nm]])) stop(sprintf("Primary family model %s failed; Romano-Wolf needs all 8", nm))
 }
 fam_coef <- sapply(fam_key$model, function(nm) unname(coef(all_models[[nm]])[1]))
-fam_se   <- sapply(fam_key$model, function(nm) unname(se(all_models[[nm]])[1]))
-fam_p    <- sapply(fam_key$model, function(nm) unname(pvalue(all_models[[nm]])[1]))
+# Municipality-only clustering for the RW studentisation (round 3); the models
+# in all_models keep their two-way clustered vcov for the other tables
+fam_se   <- sapply(fam_key$model, function(nm) unname(se(all_models[[nm]], cluster = ~code_muni)[1]))
+fam_p    <- sapply(fam_key$model, function(nm) unname(pvalue(all_models[[nm]], cluster = ~code_muni)[1]))
 fam_t    <- fam_coef / fam_se
 
 rw_cols <- unique(c("code_muni", "yq", "vpd_max_q", "total_fire_area_km2", fam_dvs))
@@ -232,8 +240,8 @@ for (b in seq_len(N_RW)) {
     boot_key <- data.table(code_muni = sample(rw_munis, replace = TRUE))
     boot_key[, boot_id := .I]
     boot_dt <- rw_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
-    ct_rf <- coeftable(feols(fam_fml_rf_b, data = boot_dt, cluster = ~boot_id + yq))
-    ct_iv <- coeftable(feols(fam_fml_iv_b, data = boot_dt, cluster = ~boot_id + yq))
+    ct_rf <- coeftable(feols(fam_fml_rf_b, data = boot_dt, cluster = ~boot_id))
+    ct_iv <- coeftable(feols(fam_fml_iv_b, data = boot_dt, cluster = ~boot_id))
     if (nrow(ct_rf) != length(fam_dvs) || nrow(ct_iv) != length(fam_dvs)) stop("family fit returned too few outcomes")
     for (k in seq_len(nrow(fam_key))) {
       ct <- if (fam_key$estimator[k] == "rf") ct_rf else ct_iv
@@ -268,25 +276,40 @@ for (k in seq_along(ord)) {
   p_prev <- max(p_prev, p_k)
   p_rw[ord[k]] <- p_prev
 }
+# Calibration checks (round 3): t* must be studentised like the observed t
+sd_tstar <- apply(t_star[rw_valid, , drop = FALSE], 2, sd)
+cat("  Column sd(t*) (should be close to 1):\n"); print(round(sd_tstar, 3))
 rw_tab <- data.table(family = "provisional primary family (revisit after D3)",
                      estimator = fam_key$estimator, form = fam_key$form, dv = fam_key$dv,
                      coef = fam_coef, se = fam_se, t = fam_t, p_unadj = fam_p, p_rw = p_rw,
                      n_obs = sapply(fam_key$model, function(nm) nobs(all_models[[nm]])),
-                     B = as.integer(N_RW), n_valid = as.integer(n_rw_valid), seed = 123L)
+                     B = as.integer(N_RW), n_valid = as.integer(n_rw_valid), seed = 123L,
+                     cluster = "code_muni", sd_tstar = unname(sd_tstar))
 cat("  PROVISIONAL primary family (RF + total-fire IV; revisit after D3), Romano-Wolf adjusted p-values:\n")
 print(rw_tab)
-fwrite(rw_tab, file.path(OUT_DIR, "rw_primary_family.csv"))
-stamp_output(file.path(OUT_DIR, "rw_primary_family.csv"))
 saveRDS(list(t_star = t_star, t_obs = setNames(fam_t, fam_key$model), fail_messages = rw_fail_msgs,
              B = as.integer(N_RW), seed = 123L),
         file.path(OUT_DIR, "rw_primary_family_draws.rds"))
 stamp_output(file.path(OUT_DIR, "rw_primary_family_draws.rds"))
+if (any(sd_tstar < 0.85 | sd_tstar > 1.15)) {
+  stop(sprintf("Romano-Wolf bootstrap mis-calibrated: column sd(t*) outside [0.85, 1.15] for %s (%s); t* must be studentised like the observed t (municipality clustering). Draws saved to rw_primary_family_draws.rds",
+               paste(fam_key$model[sd_tstar < 0.85 | sd_tstar > 1.15], collapse = ", "),
+               paste(sprintf("%.3f", sd_tstar[sd_tstar < 0.85 | sd_tstar > 1.15]), collapse = ", ")))
+}
+if (p_rw[ord[1]] < fam_p[ord[1]]) {
+  stop(sprintf("Romano-Wolf p (%.4f) below the unadjusted muni-clustered p (%.4f) for the top-ranked hypothesis %s",
+               p_rw[ord[1]], fam_p[ord[1]], fam_key$model[ord[1]]))
+}
+fwrite(rw_tab, file.path(OUT_DIR, "rw_primary_family.csv"))
+stamp_output(file.path(OUT_DIR, "rw_primary_family.csv"))
 rm(rw_base, t_star, abs_tstar)
 
 # =============================================================================
 # PART D: CONTROL FUNCTION IV-POISSON (Wooldridge 2015)
 # =============================================================================
 cat("\n--- PART D: CF IV-POISSON (N_BOOT =", N_BOOT, ") ---\n")
+# Own seed (round 3, N6): headline CF CIs do not depend on N_RW / PART C2 draws
+set.seed(123)
 
 boot_results <- list()
 

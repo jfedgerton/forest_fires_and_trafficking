@@ -72,7 +72,78 @@ if (!is.null(r)) {
   check(res4 == "ok" && any(grepl("Provisional", tl)) && any(grepl(sprintf("%.4f", rw$p_rw[1]), tl, fixed = TRUE)) &&
           any(grepl("B = 199", tl, fixed = TRUE)),
         sprintf("(f) 04 writes tab_primary_family_rw.tex with RW p and B (got '%s')", res4))
+  check(any(grepl("ignores quarter-level", tl)) && any(grepl("4 distinct nulls", tl)) && any(grepl("municipality only", tl)),
+        "(f) Table 4B note: muni-clustered RW ignores quarter dependence; 8 hypotheses = 4 distinct nulls")
   r2 <- run_c2(199L)
   check(identical(fread(file.path(r2$env$OUT_DIR, "rw_primary_family.csv"))$p_rw, rw$p_rw), "(e) seed 123: identical p on rerun")
 }
+# ---------------------------------------------------------------------------
+# Round 3 (red-team N1): bootstrap t* must be studentised like the observed t,
+# with municipality-only clustering. With two-way (copy id + yq) clustering in
+# the draws, duplicated municipality copies inflate the yq variance component
+# and sd(t*) is ~0.74 on an iid null (under-dispersed -> anti-conservative RW).
+# ---------------------------------------------------------------------------
+set.seed(123)
+dn <- CJ(code_muni = 1:200, t = 1:24); dn[, yq := paste0("Q", t)]
+dn[, state_code := 10L + (code_muni - 1L) %/% 50L]
+dn[, vpd_max_q := rnorm(.N)]
+dn[, total_fire_area_km2 := 1 + 0.8 * vpd_max_q + rnorm(.N)]
+dn[, escaped_area_km2 := 0.4 * total_fire_area_km2]
+dn[, tf_count := rpois(.N, 1)]; dn[, ue_count := rpois(.N, 1)]   # iid null outcomes
+dn[, tf_binary := as.integer(rnorm(.N) > 0)]; dn[, ue_binary := as.integer(rnorm(.N) > 0)]
+run_c2_on <- function(dd, nrw, file = f01) {
+  env <- new.env()
+  env$merged_esc <- copy(dd); env$all_models <- list()
+  env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
+  env$OUT_DIR <- new_base("c120n"); env$N_RW <- nrw; env$DATA_MD5 <- "test"
+  prep_01_env(env)
+  out <- capture.output(eval_block(file, "^# PART C2: PROVISIONAL PRIMARY FAMILY", "^# PART D: CONTROL FUNCTION", env))
+  list(env = env, out = out)
+}
+rn <- tryCatch(run_c2_on(dn, 199L), error = function(e) { cat("  error:", conditionMessage(e), "\n"); NULL })
+check(!is.null(rn), "(g) PART C2 runs on the iid null")
+if (!is.null(rn)) {
+  drn <- readRDS(file.path(rn$env$OUT_DIR, "rw_primary_family_draws.rds"))
+  sds <- apply(drn$t_star[stats::complete.cases(drn$t_star), , drop = FALSE], 2, sd)
+  cat(sprintf("    sd(t*) by hypothesis: %s\n", paste(sprintf("%.3f", sds), collapse = " ")))
+  check(all(sds > 0.85 & sds < 1.15), "(g) iid null: every column sd(t*) in (0.85, 1.15)")
+  rwn <- fread(file.path(rn$env$OUT_DIR, "rw_primary_family.csv"))
+  # Independent municipality-cluster SE for RF tf_count: FWL residuals from lm
+  # with muni and yq dummies, CR1 sandwich by hand (G/(G-1) * (n-1)/(n-K)).
+  xr <- resid(lm(vpd_max_q ~ factor(code_muni) + factor(yq), dn))
+  yr <- resid(lm(tf_count ~ factor(code_muni) + factor(yq), dn))
+  bh <- sum(xr * yr) / sum(xr^2); eh <- yr - bh * xr
+  sg <- tapply(xr * eh, dn$code_muni, sum); G <- length(sg); n <- nrow(dn)
+  se_hand <- sqrt(sum(sg^2) / sum(xr^2)^2 * G / (G - 1) * (n - 1) / (n - 1 - 23))
+  se_csv <- rwn[estimator == "rf" & form == "count" & dv == "tf", se]
+  check(abs(se_csv / se_hand - 1) < 0.01, sprintf("(g) observed SE is municipality-clustered (csv %.5f, hand CR1 %.5f)", se_csv, se_hand))
+  top <- which.max(abs(rwn$t))
+  check(rwn$p_rw[top] >= rwn$p_unadj[top], "(g) p_rw >= p_unadj (muni-clustered) for the top-ranked hypothesis")
+}
+# The sd(t*) assertion must fire when the draws are studentised two-way (old code)
+lines01 <- readLines(f01)
+if (!any(grepl("cluster = ~boot_id)", lines01, fixed = TRUE))) {
+  check(FALSE, "(h) 01 bootstrap uses cluster = ~boot_id (muni only)")
+} else {
+  f01_bad <- file.path(new_base("c120bad"), "01_bad.R")
+  writeLines(gsub("cluster = ~boot_id)", "cluster = ~boot_id + yq)", lines01, fixed = TRUE), f01_bad)
+  rb <- tryCatch({ run_c2_on(dn, 199L, f01_bad); "no error" }, error = function(e) conditionMessage(e))
+  check(grepl("sd\\(t\\*\\)", rb), sprintf("(h) two-way studentised draws stop with an sd(t*) message (got '%s')", substr(rb, 1, 120)))
+}
+# N6: PART D (headline CF bootstrap) sets its own seed, so its draws do not
+# depend on the RNG state left by PART C2 (i.e. on N_RW)
+run_d <- function(pre_seed) {
+  env <- new.env()
+  env$merged_esc <- copy(d); env$all_models <- list()
+  env$count_dvs <- c("tf_count", "ue_count"); env$binary_dvs <- c("tf_binary", "ue_binary")
+  env$OUT_DIR <- new_base("c120d"); env$N_BOOT <- 5L; env$DATA_MD5 <- "test"
+  prep_01_env(env)
+  set.seed(pre_seed)
+  capture.output(eval_block(f01, "^# PART D: CONTROL FUNCTION", "^# PART E: HORSE RACE", env))
+  readRDS(file.path(env$OUT_DIR, "cf_bootstrap_results.rds"))
+}
+bd1 <- tryCatch(run_d(1), error = function(e) { cat("  error:", conditionMessage(e), "\n"); NULL })
+bd2 <- tryCatch(run_d(2), error = function(e) { cat("  error:", conditionMessage(e), "\n"); NULL })
+check(!is.null(bd1) && !is.null(bd2) && identical(unclass(bd1$tf)[, "escaped_area_km2"], unclass(bd2$tf)[, "escaped_area_km2"]),
+      "(N6) PART D bootstrap draws identical whatever the RNG state before PART D")
 finish("test_C120")
