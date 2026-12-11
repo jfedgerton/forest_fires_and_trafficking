@@ -110,7 +110,7 @@ if (length(naive_ols_mods) > 0) {
                label = "tab:naive_ols",
                headers = list("TF" = 3, "UE" = 3),
                style.tex = style.tex("aer"),
-               fitstat = ~ n + r2 + r2.within,
+               fitstat = ~ n + r2 + wr2,
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"))
   write_tex(et, "tab_naive_ols.tex")
@@ -144,7 +144,7 @@ if (length(naive_bin_mods) > 0) {
                title = "Naive OLS (Binary): Escaped Fire and Rescue Operations",
                label = "tab:naive_binary",
                style.tex = style.tex("aer"),
-               fitstat = ~ n + r2 + r2.within,
+               fitstat = ~ n + r2 + wr2,
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"))
   write_tex(et, "tab_naive_binary.tex")
@@ -164,7 +164,7 @@ if (length(fs_mods) > 0) {
                title = "First Stage: VPD and Fire Area",
                label = "tab:first_stage",
                style.tex = style.tex("aer"),
-               fitstat = ~ n + r2 + r2.within + ivwald1,
+               fitstat = ~ n + r2 + wr2 + ivwald1,
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"))
   write_tex(et, "tab_first_stage.tex")
