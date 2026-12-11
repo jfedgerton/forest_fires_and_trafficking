@@ -321,12 +321,15 @@ rm(muni_uncovered, sub_dt)
 cat("  Uncovered exclusion done.\n")
 
 # =============================================================================
-# CHECK 5: SPATIAL LAGS (state-level proxy)
+# CHECK 5: STATE-QUARTER LEAVE-ONE-OUT CONTROL (not a spatial lag) (C-116)
 # =============================================================================
-cat("\n--- CHECK 5: SPATIAL LAGS (state-level mean of other munis) ---\n")
+# Mean escaped area of the OTHER municipalities in the same state and quarter,
+# entered as an (uninstrumented) control. Not a spatial lag: it ignores
+# contiguity and is close to a state x quarter shock. Contiguity is in CHECK 5B.
+cat("\n--- CHECK 5: STATE-QUARTER LEAVE-ONE-OUT CONTROL (mean of other munis in state-quarter; not spatial) ---\n")
 
 # Compute state-quarter average escaped fire EXCLUDING the focal municipality
-merged_esc[, spatial_lag_escaped := {
+merged_esc[, stateq_loo_escaped := {
   state_sum <- sum(escaped_area_km2)
   state_n <- .N
   # if/else (not ifelse): the test is scalar, so ifelse would return only the
@@ -339,27 +342,89 @@ for (i in seq_along(count_dvs)) {
   dv_b <- binary_dvs[i]
   label <- sub("_count", "", dv_c)
 
-  # Include spatial lag as additional control
-  robust_models[[paste0("spatial_lag_count_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + spatial_lag_escaped | code_muni + yq")),
+  # Include the state-quarter leave-one-out mean as an additional control
+  robust_models[[paste0("stateq_loo_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ escaped_area_km2 + stateq_loo_escaped | code_muni + yq")),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
-  robust_models[[paste0("spatial_lag_binary_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_b, "~ escaped_area_km2 + spatial_lag_escaped | code_muni + yq")),
+  robust_models[[paste0("stateq_loo_binary_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_b, "~ escaped_area_km2 + stateq_loo_escaped | code_muni + yq")),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
-  # IV with spatial lag control
-  robust_models[[paste0("spatial_lag_iv_count_", label)]] <- tryCatch(
-    feols(as.formula(paste(dv_c, "~ spatial_lag_escaped | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
+  # IV with the state-quarter leave-one-out control
+  robust_models[[paste0("stateq_loo_iv_count_", label)]] <- tryCatch(
+    feols(as.formula(paste(dv_c, "~ stateq_loo_escaped | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
 }
 
-cat("  Spatial lags done.\n")
-cat("  NOTE: These use state-level leave-one-out means as a proxy.\n")
-cat("  Full queen-contiguity weights from IBGE shapefiles are a future refinement.\n")
+cat("  State-quarter leave-one-out control done (a state-quarter control, not a spatial lag).\n")
+
+# =============================================================================
+# CHECK 5B: CONTIGUITY NEIGHBOUR VPD (SLX reduced form) (C-116)
+# =============================================================================
+# Reduced form with own VPD and the mean VPD of queen-contiguous neighbours in
+# the same quarter (row-standardised over neighbours present in the sample).
+# Municipalities with no neighbour in the sample get NA and drop from these
+# models. Needs muni_adjacency.csv from the Roar diagnostics job
+# (diagnostics/01_geometry.py: code_muni_a, code_muni_b, each pair once, a < b).
+cat("\n--- CHECK 5B: CONTIGUITY NEIGHBOUR VPD (SLX) ---\n")
+adj_file <- file.path(DIAG_DIR, "muni_adjacency.csv")
+if (!file.exists(adj_file)) {
+  cat(sprintf("  SKIPPED: %s not found (produced by diagnostics/01_geometry.py on Roar). SLX models not run.\n", adj_file))
+} else {
+  adj <- fread(adj_file)
+  if (!all(c("code_muni_a", "code_muni_b") %in% names(adj))) {
+    stop(sprintf("%s lacks code_muni_a / code_muni_b columns", adj_file))
+  }
+  adj[, code_muni_a := as.integer(code_muni_a)]
+  adj[, code_muni_b := as.integer(code_muni_b)]
+  if (anyNA(adj$code_muni_a) || anyNA(adj$code_muni_b)) stop("muni_adjacency.csv has NA municipality codes")
+  if (any(adj$code_muni_a >= adj$code_muni_b)) stop("muni_adjacency.csv: expected each pair once with code_muni_a < code_muni_b")
+  if (anyDuplicated(adj, by = c("code_muni_a", "code_muni_b"))) stop("muni_adjacency.csv has duplicate pairs")
+
+  sample_munis <- unique(merged_esc$code_muni)
+  adj_munis <- unique(c(adj$code_muni_a, adj$code_muni_b))
+  cat(sprintf("  Adjacency file: %d pairs, %d munis\n", nrow(adj), length(adj_munis)))
+  cat(sprintf("  Sample munis found in adjacency file: %d / %d (%.2f%%)\n",
+              sum(sample_munis %in% adj_munis), length(sample_munis),
+              100 * mean(sample_munis %in% adj_munis)))
+
+  # Both directions: (focal, neighbour)
+  edges <- rbind(adj[, .(code_muni = code_muni_a, nbr = code_muni_b)],
+                 adj[, .(code_muni = code_muni_b, nbr = code_muni_a)])
+  edges <- edges[code_muni %in% sample_munis & nbr %in% sample_munis]
+  nbr_vpd <- merge(edges, merged_esc[, .(nbr = code_muni, yq, vpd_nbr = vpd_max_q)],
+                   by = "nbr", allow.cartesian = TRUE)
+  nbr_vpd <- nbr_vpd[, .(nbr_vpd_max_q = mean(vpd_nbr), n_nbr = .N), by = .(code_muni, yq)]
+  merged_esc[, nbr_vpd_max_q := NA_real_]
+  merged_esc[nbr_vpd, nbr_vpd_max_q := i.nbr_vpd_max_q, on = .(code_muni, yq)]
+  n_iso <- length(setdiff(sample_munis, unique(edges$code_muni)))
+  cat(sprintf("  Munis with no neighbour in the sample (dropped from SLX): %d\n", n_iso))
+  cat(sprintf("  Rows with neighbour VPD: %d / %d\n", sum(!is.na(merged_esc$nbr_vpd_max_q)), nrow(merged_esc)))
+
+  for (i in seq_along(count_dvs)) {
+    label <- sub("_count", "", count_dvs[i])
+    for (form in c("count", "binary")) {
+      dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+      robust_models[[paste0("slx_rf_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ vpd_max_q + nbr_vpd_max_q | code_muni + yq")),
+              data = merged_esc, cluster = ~code_muni + yq),
+        error = function(e) { cat("  SLX error:", e$message, "\n"); NULL })
+    }
+  }
+  slx_print <- robust_models[grep("^slx_rf_", names(robust_models))]
+  slx_print <- slx_print[!sapply(slx_print, is.null)]
+  if (length(slx_print) > 0) print(etable(slx_print, se.below = TRUE))
+  if (length(slx_print) < 2L * length(count_dvs)) {
+    cat(sprintf("  WARNING: %d of %d SLX models failed\n", 2L * length(count_dvs) - length(slx_print), 2L * length(count_dvs)))
+  }
+  merged_esc[, nbr_vpd_max_q := NULL]
+  rm(adj, edges, nbr_vpd)
+  cat("  SLX done.\n")
+}
 
 # =============================================================================
 # CHECK 6: SEASONALITY (quarter-specific effects)

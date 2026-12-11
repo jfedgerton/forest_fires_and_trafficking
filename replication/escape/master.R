@@ -25,6 +25,9 @@ BASE_DIR   <- Sys.getenv("ESCAPE_BASE_DIR",
 PANEL_PATH <- file.path(BASE_DIR, "analysis_panel.csv.gz")
 ESCAPE_PATH <- file.path(BASE_DIR, "code/escape_classification/output/escape/escape_quarterly.csv")
 OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
+# Outputs of the Roar diagnostics job (muni_adjacency.csv, muni_geometry.csv,
+# car_coverage_by_muni.csv). Checks that need them print SKIPPED if absent.
+DIAG_DIR   <- file.path(BASE_DIR, "replication/escape/diagnostics/output")
 
 set.seed(123)
 N_BOOT     <- 500        # bootstrap iterations for CF-Poisson

@@ -433,23 +433,42 @@ if (length(excl_mods) > 0) {
 }
 
 # =============================================================================
-# TABLE 10: ROBUSTNESS — SPATIAL LAGS
+# TABLE 10: ROBUSTNESS — STATE-QUARTER LEAVE-ONE-OUT CONTROL; CONTIGUITY SLX (C-116)
 # =============================================================================
-cat("\n--- TABLE 10: SPATIAL LAGS ---\n")
+cat("\n--- TABLE 10: STATE-QUARTER LEAVE-ONE-OUT CONTROL ---\n")
 
-spatial_names <- grep("^spatial_lag_", names(robust_models), value = TRUE)
-spatial_mods <- robust_models[spatial_names]
-spatial_mods <- spatial_mods[!sapply(spatial_mods, is.null)]
+stateq_names <- grep("^stateq_loo_", names(robust_models), value = TRUE)
+stateq_mods <- robust_models[stateq_names]
+stateq_mods <- stateq_mods[!sapply(stateq_mods, is.null)]
 
-if (length(spatial_mods) > 0) {
-  et <- etable(spatial_mods, tex = TRUE,
-               title = "Robustness: Controlling for Spatial Spillovers (State-Level)",
-               label = "tab:spatial_lags",
+if (length(stateq_mods) > 0) {
+  et <- etable(stateq_mods, tex = TRUE,
+               title = "Robustness: State-Quarter Leave-One-Out Control (Not a Spatial Lag)",
+               label = "tab:stateq_loo",
                style.tex = style.tex("aer"),
                fitstat = ~ n + r2,
                fixef.group = list("Municipality FE" = "code_muni",
-                                  "Year-Quarter FE" = "yq"))
-  write_tex(et, "tab_spatial_lags.tex")
+                                  "Year-Quarter FE" = "yq"),
+               notes = paste("Control: mean escaped area of the other municipalities in the same state",
+                             "and quarter (uninstrumented). It ignores contiguity; see the SLX table."))
+  write_tex(et, "tab_stateq_loo.tex")
+}
+
+slx_names <- grep("^slx_rf_", names(robust_models), value = TRUE)
+slx_mods <- robust_models[slx_names]
+slx_mods <- slx_mods[!sapply(slx_mods, is.null)]
+if (length(slx_mods) > 0) {
+  et <- etable(slx_mods, tex = TRUE,
+               title = "Robustness: Contiguity Neighbour VPD (SLX Reduced Form)",
+               label = "tab:slx",
+               style.tex = style.tex("aer"),
+               fitstat = ~ n + r2,
+               notes = paste("Own VPD and the mean VPD of queen-contiguous neighbours in the same quarter.",
+                             "Municipalities with no neighbour in the sample are dropped.",
+                             "Municipality and year-quarter FE; two-way clustering."))
+  write_tex(et, "tab_slx.tex")
+} else {
+  cat("  No SLX models (muni_adjacency.csv absent or fits failed); SLX table skipped.\n")
 }
 
 # =============================================================================

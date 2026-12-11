@@ -11,8 +11,8 @@ env$merged_esc <- data.table(
   yq         = c("2012Q1", "2012Q1", "2012Q1", "2012Q1", "2012Q1", "2012Q1"),
   escaped_area_km2 = c(10, 20, 30, 4, 8, 7))
 eval_block(file.path(ESC_DIR, "02_robustness.R"),
-           "^merged_esc\\[, spatial_lag_escaped :=", "^\\}, by = \\.\\(state_code, yq\\)\\]", env)
-got <- env$merged_esc$spatial_lag_escaped
+           "^merged_esc\\[, stateq_loo_escaped :=", "^\\}, by = \\.\\(state_code, yq\\)\\]", env)
+got <- env$merged_esc$stateq_loo_escaped
 # State 11: (20+30)/2, (10+30)/2, (10+20)/2; state 12: 8, 4; state 13 (alone): 0
 expected <- c(25, 20, 15, 8, 4, 0)
 check(isTRUE(all.equal(got, expected)), sprintf("LOO lag = %s (expected %s)",
