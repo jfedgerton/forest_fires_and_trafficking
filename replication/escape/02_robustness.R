@@ -668,14 +668,15 @@ cat("  Start-year sensitivity done.\n")
 # CHECK 11: LAGGED EXPOSURE (lag 1 and lag 2 quarters), TF and UE (C-109)
 # =============================================================================
 # Outcome at t on exposure at t-k (k = 1, 2), one model per lag: reduced form
-# on VPD(t-k) and IV with escaped area(t-k) instrumented by VPD(t-k).
-# Lags are taken within municipality from quarter t-k; NA (row dropped) when
-# t-k is not in the sample.
+# on VPD(t-k) and total-fire IV with total fire area(t-k) instrumented by
+# VPD(t-k). Plus a joint reduced form with VPD(t), VPD(t-1), VPD(t-2) (rows
+# with both lags). Lags are taken within municipality from quarter t-k; NA
+# (row dropped) when t-k is not in the sample.
 cat("\n--- CHECK 11: LAGGED EXPOSURE (lag 1, lag 2) ---\n")
 
 merged_esc[, t_index := year * 4L + quarter]
 for (k in 1:2) {
-  for (v in c("vpd_max_q", "escaped_area_km2")) {
+  for (v in c("vpd_max_q", "total_fire_area_km2")) {
     lag_col <- paste0(v, "_lag", k)
     merged_esc[, (lag_col) := NA_real_]
     lag_src <- merged_esc[, .(code_muni, t_index = t_index + k, src_x = as.numeric(get(v)))]
@@ -688,7 +689,7 @@ rm(lag_src)
 
 for (k in 1:2) {
   vpd_k <- paste0("vpd_max_q_lag", k)
-  esc_k <- paste0("escaped_area_km2_lag", k)
+  tot_k <- paste0("total_fire_area_km2_lag", k)
   for (i in seq_along(count_dvs)) {
     label <- sub("_count", "", count_dvs[i])
     for (form in c("count", "binary")) {
@@ -699,23 +700,34 @@ for (k in 1:2) {
               data = merged_esc, cluster = ~code_muni + yq),
         error = function(e) { cat("  RF lag error:", e$message, "\n"); NULL })
 
-      robust_models[[paste0("lag", k, "_iv_", form, "_", label)]] <- tryCatch(
-        feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", esc_k, "~", vpd_k)),
+      robust_models[[paste0("lag", k, "_ivtot_", form, "_", label)]] <- tryCatch(
+        feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", tot_k, "~", vpd_k)),
               data = merged_esc, cluster = ~code_muni + yq),
         error = function(e) { cat("  IV lag error:", e$message, "\n"); NULL })
     }
   }
 }
+# Joint reduced form: VPD(t), VPD(t-1), VPD(t-2)
+for (i in seq_along(count_dvs)) {
+  label <- sub("_count", "", count_dvs[i])
+  for (form in c("count", "binary")) {
+    dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+    robust_models[[paste0("lagj_rf_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q + vpd_max_q_lag1 + vpd_max_q_lag2 | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  joint RF lag error:", e$message, "\n"); NULL })
+  }
+}
 merged_esc[, c("t_index", "vpd_max_q_lag1", "vpd_max_q_lag2",
-               "escaped_area_km2_lag1", "escaped_area_km2_lag2") := NULL]
-lag_print <- robust_models[grep("^lag[12]_(rf|iv)_count_", names(robust_models))]
+               "total_fire_area_km2_lag1", "total_fire_area_km2_lag2") := NULL]
+lag_print <- robust_models[grep("^lag([12]_(rf|ivtot)|j_rf)_count_", names(robust_models))]
 lag_print <- lag_print[!sapply(lag_print, is.null)]
 if (length(lag_print) > 0) {
   cat("  Lagged exposure (count outcomes, TF and UE):\n")
   print(etable(lag_print, se.below = TRUE))
 }
-n_lag_expected <- 2L * 2L * 2L * length(count_dvs)
-n_lag_ok <- sum(!sapply(robust_models[grep("^lag[12]_", names(robust_models))], is.null))
+n_lag_expected <- 2L * 2L * 2L * length(count_dvs) + 2L * length(count_dvs)
+n_lag_ok <- sum(!sapply(robust_models[grep("^lag([12]|j)_", names(robust_models))], is.null))
 if (n_lag_ok < n_lag_expected) {
   cat(sprintf("  WARNING: %d of %d lagged-exposure models failed (see errors above)\n",
               n_lag_expected - n_lag_ok, n_lag_expected))

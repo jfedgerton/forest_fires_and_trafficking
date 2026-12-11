@@ -629,12 +629,15 @@ cat("\n--- TABLE 11D: LAGGED EXPOSURE ---\n")
 
 for (lab in c("tf", "ue")) {
   lag_mods <- list()
-  for (est in c("rf", "iv")) {
+  for (est in c("rf", "ivtot")) {
     for (form in c("count", "binary")) {
       for (k in 1:2) {
         lag_mods[[paste0("lag", k, "_", est, "_", form)]] <- robust_models[[paste0("lag", k, "_", est, "_", form, "_", lab)]]
       }
     }
+  }
+  for (form in c("count", "binary")) {
+    lag_mods[[paste0("lagj_rf_", form)]] <- robust_models[[paste0("lagj_rf_", form, "_", lab)]]
   }
   lag_mods <- lag_mods[!sapply(lag_mods, is.null)]
   if (length(lag_mods) > 0) {
@@ -644,8 +647,9 @@ for (lab in c("tf", "ue")) {
                  style.tex = style.tex("aer"),
                  fitstat = ~ n + r2,
                  notes = paste("Outcome at quarter t on exposure at t-1 or t-2 (one lag per column).",
-                               "Reduced form on lagged VPD; IV: lagged escaped area instrumented by lagged VPD.",
-                               "Municipality and year-quarter FE; two-way clustering."))
+                               "Reduced form on lagged VPD; IV: lagged total fire area instrumented by lagged VPD.",
+                               "Last two columns: joint reduced form with VPD at t, t-1 and t-2 (rows where both",
+                               "lags exist; count, then binary). Municipality and year-quarter FE; two-way clustering."))
     write_tex(et, sprintf("tab_lagged_exposure_%s.tex", lab))
   }
 }
