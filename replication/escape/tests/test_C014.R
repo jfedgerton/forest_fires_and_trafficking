@@ -13,7 +13,9 @@ if (!requireNamespace("digest", quietly = TRUE)) stop("digest package needed")
 base <- new_base("c014"); write_synth(base, make_synth())
 md5_panel  <- digest::digest(file = file.path(base, "analysis_panel.csv.gz"), algo = "md5")
 md5_escape <- digest::digest(file = file.path(base, "code/escape_classification/output/escape/escape_quarterly.csv"), algo = "md5")
-expected <- paste0("panel:", md5_panel, ";escape:", md5_escape)
+md5_master <- digest::digest(file = MASTER, algo = "md5")
+# Round 3: the fingerprint also covers failed_tiles.csv, the diagnostics inputs and master.R
+expected <- paste0("panel:", md5_panel, ";escape:", md5_escape, ";failed_tiles:none;car_coverage:none;adjacency:none;geometry:none;master:", md5_master)
 out_dir <- file.path(base, "replication/escape/output")
 
 # (1) 01 stamps all_models.rds
@@ -21,11 +23,12 @@ r <- run_master(base, "analysis")
 check(r$status == 0, "(1) analysis runs")
 am_file <- file.path(out_dir, "all_models.rds")
 am <- if (file.exists(am_file)) readRDS(am_file) else NULL
-check(identical(attr(am, "data_md5"), expected), "(1) all_models.rds carries data_md5 of panel + escape")
+check(identical(attr(am, "data_md5"), expected), "(1) all_models.rds carries data_md5 of panel + escape + failed tiles + diagnostics + master.R")
 
 # (1b) Sidecar stamps for every 01 output: data md5 (independent digest) and file md5
 outs01 <- c("all_models.rds", "cf_bootstrap_results.rds", "cf_bootstrap_state_results.rds", "hr_wald_tests.csv",
-            "descriptive_stats.csv", "rw_primary_family.csv", "rw_primary_family_draws.rds", "cf_bootstrap_state_failed_draws.rds")
+            "descriptive_stats.csv", "rw_primary_family.csv", "rw_primary_family_draws.rds", "cf_bootstrap_state_failed_draws.rds",
+            "cf_ppmlfs_results.rds", "cf_ppmlfs_failures.csv")
 stamp_ok <- TRUE
 for (f in outs01) {
   sp <- file.path(out_dir, paste0(f, ".md5stamp"))
@@ -94,4 +97,39 @@ unst <- list(); saveRDS(unst, am_file)
 r <- run_master(base, "robust")
 check(r$status != 0 && any(grepl("provenance", r$out, ignore.case = TRUE)),
       "(4) unstamped all_models.rds -> 02 stops")
+
+# (5) Round 3: failed_tiles.csv, car_coverage_by_muni.csv, muni_adjacency.csv,
+#     muni_geometry.csv (md5 or "none") and master.R are in the fingerprint used
+#     by stamps and checkpoints
+b5 <- new_base("c014fp"); write_synth(b5, make_synth())
+fp_of <- function(b) { rr <- run_master(b, "none", save = "DATA_MD5"); if (rr$status != 0) NA_character_ else rr$objs$DATA_MD5 }
+fp0 <- fp_of(b5)
+check(grepl(";failed_tiles:none;car_coverage:none;adjacency:none;geometry:none;", fp0, fixed = TRUE) &&
+        grepl(paste0(";master:", md5_master), fp0, fixed = TRUE), "(5a) fingerprint lists absent inputs as none and master.R md5")
+dd5 <- file.path(b5, "replication/escape/diagnostics/output"); dir.create(dd5, recursive = TRUE)
+fwrite(data.table(code_muni = 1101015L, car_coverage = 0.5), file.path(dd5, "car_coverage_by_muni.csv"))
+fp1 <- fp_of(b5)
+check(!identical(fp1, fp0) && grepl(paste0("car_coverage:", digest::digest(file = file.path(dd5, "car_coverage_by_muni.csv"), algo = "md5")), fp1, fixed = TRUE),
+      "(5b) adding car_coverage_by_muni.csv changes the fingerprint (its md5 included)")
+fwrite(data.table(a = 1L, b = 2L), file.path(dd5, "muni_adjacency.csv"))
+fwrite(data.table(code_muni = 1L, x = 0, y = 0), file.path(dd5, "muni_geometry.csv"))
+fp2 <- fp_of(b5)
+check(grepl(paste0("adjacency:", digest::digest(file = file.path(dd5, "muni_adjacency.csv"), algo = "md5")), fp2, fixed = TRUE) &&
+        grepl(paste0("geometry:", digest::digest(file = file.path(dd5, "muni_geometry.csv"), algo = "md5")), fp2, fixed = TRUE),
+      "(5c) adjacency and geometry md5s in the fingerprint")
+ftp <- file.path(b5, "code/escape_classification/output/escape/failed_tiles.csv")
+sd5 <- make_synth(); sd5$escape[year == 2016L & quarter == 3L & code_muni %/% 100000L == 13L, n_failed_tiles := 1L]
+write_synth(b5, sd5)
+fwrite(data.table(year = 2016L, month = 7L, tile = "h11v09", error = "x"), ftp)
+fp3 <- fp_of(b5)
+check(!identical(fp3, fp2) && grepl(paste0("failed_tiles:", digest::digest(file = ftp, algo = "md5")), fp3, fixed = TRUE),
+      "(5d) failed_tiles.csv md5 in the fingerprint")
+e5 <- new.env(); e5$OUT_DIR <- new_base("c014fpo"); e5$DATA_MD5 <- fp0; prep_01_env(e5)
+writeLines("x", file.path(e5$OUT_DIR, "f.csv")); e5$stamp_output(file.path(e5$OUT_DIR, "f.csv"))
+e5$ckpt_save("t", list(a = 1), list(s = 1), "p")
+e5$DATA_MD5 <- fp3
+r5 <- tryCatch({ e5$check_stamp(file.path(e5$OUT_DIR, "f.csv")); "ok" }, error = function(e) conditionMessage(e))
+check(grepl("provenance mismatch", r5), "(5e) output stamped before failed_tiles.csv appeared -> check_stamp stops")
+invisible(capture.output(ck <- e5$ckpt_load("t", list(a = 1))))
+check(is.null(ck), "(5f) checkpoint from the old fingerprint ignored")
 finish("test_C014")

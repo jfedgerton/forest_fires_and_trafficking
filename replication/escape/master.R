@@ -76,8 +76,8 @@ cat(sprintf("Panel: %d rows, %d cols\n", nrow(panel), ncol(panel)))
 stopifnot(file.exists(ESCAPE_PATH))
 escape <- fread(ESCAPE_PATH)
 ESCAPE_MD5 <- unname(tools::md5sum(ESCAPE_PATH))
-# Data fingerprint stamped on saved model objects and checked on reload (C-014)
-DATA_MD5 <- paste0("panel:", PANEL_MD5, ";escape:", ESCAPE_MD5)
+# The input fingerprint DATA_MD5 (stamps, checkpoints, all_models attr; C-014)
+# is set after the script directory is known, below (round 3).
 cat(sprintf("Escape md5: %s\n", ESCAPE_MD5))
 
 # ---------------------------------------------------------------------------
@@ -400,6 +400,18 @@ if (length(GIT_HEAD) != 1) {
   if (length(dirty) > 0) GIT_HEAD <- paste0(GIT_HEAD, "-dirty")
 }
 cat(sprintf("Git HEAD: %s\n", GIT_HEAD))
+
+# Input fingerprint (C-014 / C-001, round 3), stamped on every output and
+# checkpoint and checked on reload: panel, escape, failed_tiles.csv and the
+# diagnostics inputs (md5, or "none" if absent), and master.R (configuration).
+fp_md5 <- function(p) if (file.exists(p)) unname(tools::md5sum(p)) else "none"
+DATA_MD5 <- paste0("panel:", PANEL_MD5, ";escape:", ESCAPE_MD5,
+                   ";failed_tiles:", fp_md5(FAILED_TILES_PATH),
+                   ";car_coverage:", fp_md5(file.path(DIAG_DIR, "car_coverage_by_muni.csv")),
+                   ";adjacency:", fp_md5(file.path(DIAG_DIR, "muni_adjacency.csv")),
+                   ";geometry:", fp_md5(file.path(DIAG_DIR, "muni_geometry.csv")),
+                   ";master:", fp_md5(file.path(script_dir, "master.R")))
+cat(sprintf("Input fingerprint (DATA_MD5): %s\n", DATA_MD5))
 
 run_script <- function(script_name) {
   path <- file.path(script_dir, script_name)
