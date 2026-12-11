@@ -26,7 +26,8 @@ robust_models <- list()
 # =============================================================================
 cat("--- CHECK 2: ALTERNATIVE ESCAPE MEASURES ---\n")
 cat("  (a) Continuous max_properties_crossed as treatment\n")
-cat("  (b) escaped_intensive (intensive margin)\n\n")
+cat("  (b) log(1 + escaped area km2) [column escaped_intensive; includes zeros, NOT an intensive margin]\n")
+cat("  (c) escaped area as a share of municipal area (needs muni_geometry.csv)\n\n")
 
 for (i in seq_along(count_dvs)) {
   dv_c <- count_dvs[i]
@@ -50,16 +51,63 @@ for (i in seq_along(count_dvs)) {
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
 
-  # (b) Intensive margin: escaped_intensive
-  robust_models[[paste0("alt_intensive_count_", label)]] <- tryCatch(
+  # (b) log(1 + escaped area km2). The column is named escaped_intensive upstream,
+  # but it includes all zeros, so it is not an intensive margin (C-121).
+  robust_models[[paste0("alt_log1p_escaped_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ escaped_intensive | code_muni + yq")),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
-  robust_models[[paste0("alt_intensive_binary_", label)]] <- tryCatch(
+  robust_models[[paste0("alt_log1p_escaped_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ escaped_intensive | code_muni + yq")),
           data = merged_esc, cluster = ~code_muni + yq),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
+}
+
+# (c) Escaped area as a share of municipal area (C-121). Needs muni_geometry.csv
+# (diagnostics/01_geometry.py on Roar: code_muni, area_km2 equal-area).
+geo_file <- file.path(DIAG_DIR, "muni_geometry.csv")
+if (!file.exists(geo_file)) {
+  cat(sprintf("  (c) SKIPPED: %s not found (produced by diagnostics/01_geometry.py on Roar). Share-of-area models not run.\n", geo_file))
+} else {
+  muni_geo <- fread(geo_file)
+  if (!all(c("code_muni", "area_km2") %in% names(muni_geo))) stop(sprintf("%s lacks code_muni / area_km2 columns", geo_file))
+  muni_geo <- muni_geo[, .(code_muni = as.integer(code_muni), muni_area_km2 = as.numeric(area_km2))]
+  if (anyNA(muni_geo$code_muni)) stop("muni_geometry.csv has NA municipality codes")
+  if (anyDuplicated(muni_geo$code_muni)) stop("muni_geometry.csv has duplicate municipality codes")
+  if (any(is.na(muni_geo$muni_area_km2) | muni_geo$muni_area_km2 <= 0)) stop("muni_geometry.csv: area_km2 missing or <= 0")
+  sample_munis <- unique(merged_esc$code_muni)
+  cat(sprintf("  (c) Sample munis found in geometry file: %d / %d (%.2f%%); unmatched munis drop from (c)\n",
+              sum(sample_munis %in% muni_geo$code_muni), length(sample_munis),
+              100 * mean(sample_munis %in% muni_geo$code_muni)))
+  merged_esc[, escaped_share_area := NA_real_]
+  merged_esc[muni_geo, escaped_share_area := escaped_area_km2 / i.muni_area_km2, on = "code_muni"]
+  if (any(merged_esc$escaped_share_area > 1, na.rm = TRUE)) {
+    cat(sprintf("  WARNING: %d rows with escaped area > municipal area\n", sum(merged_esc$escaped_share_area > 1, na.rm = TRUE)))
+  }
+
+  for (i in seq_along(count_dvs)) {
+    dv_c <- count_dvs[i]
+    dv_b <- binary_dvs[i]
+    label <- sub("_count", "", dv_c)
+
+    robust_models[[paste0("alt_share_count_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv_c, "~ escaped_share_area | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+    robust_models[[paste0("alt_share_binary_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv_b, "~ escaped_share_area | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  error:", e$message, "\n"); NULL })
+
+    robust_models[[paste0("alt_share_iv_count_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_share_area ~ vpd_max_q")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
+  }
+  merged_esc[, escaped_share_area := NULL]
+  rm(muni_geo)
 }
 
 cat("  Alternative measures done.\n")

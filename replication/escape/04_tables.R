@@ -326,6 +326,9 @@ if (length(alt_mods) > 0) {
                label = "tab:alt_measures",
                style.tex = style.tex("aer"),
                fitstat = ~ n + r2,
+               # escaped_intensive is log(1 + escaped area) including zeros, not an intensive margin (C-121)
+               dict = c(escaped_intensive = "log(1 + escaped area, km2)",
+                        escaped_share_area = "Escaped area / municipal area"),
                fixef.group = list("Municipality FE" = "code_muni",
                                   "Year-Quarter FE" = "yq"))
   write_tex(et, "tab_alt_measures.tex")
