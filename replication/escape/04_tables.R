@@ -199,8 +199,33 @@ if (length(iv_mods) > 0) {
 cat("\n--- TABLE 5: CF IV-POISSON ---\n")
 
 cf_file <- file.path(OUT_DIR, "cf_bootstrap_results.rds")
+cf_state_file <- file.path(OUT_DIR, "cf_bootstrap_state_results.rds")
 if (file.exists(cf_file)) {
   cf_boot <- readRDS(cf_file)
+  # State-block bootstrap (robustness, C-113); required alongside the headline
+  if (!file.exists(cf_state_file)) stop("cf_bootstrap_state_results.rds not found; rerun 01_analysis.R")
+  cf_boot_state <- readRDS(cf_state_file)
+
+  # Valid (not requested) replications, saved by 01_analysis.R (C-003)
+  for (nm in c("tf", "ue")) {
+    for (bl in list(list(b = cf_boot, f = "cf_bootstrap_results.rds"),
+                    list(b = cf_boot_state, f = "cf_bootstrap_state_results.rds"))) {
+      bm <- bl$b[[nm]]
+      if (is.null(bm) || is.null(attr(bm, "n_valid"))) {
+        stop(sprintf("%s has no n_valid for '%s'; rerun 01_analysis.R", bl$f, nm))
+      }
+    }
+  }
+
+  # Percentile CIs throughout (C-113); point estimates from the full-sample CF fit
+  fmt_ci <- function(bm, coef_name) {
+    q <- quantile(bm[, coef_name], c(0.025, 0.975), na.rm = TRUE)
+    sprintf("[%.4f, %.4f]", q[1], q[2])
+  }
+  pt_cell <- function(nm, coef_full) {
+    m <- all_models[[paste0("cf_poisson_", nm)]]
+    if (is.null(m)) "--" else sprintf("%.4f", coef(m)[coef_full])
+  }
 
   tex_lines <- c(
     "\\begin{table}[htbp]",
@@ -208,57 +233,36 @@ if (file.exists(cf_file)) {
     "\\begin{threeparttable}",
     "\\caption{Control Function IV-Poisson: Effect of Escaped Fire on Rescue Operations}",
     "\\label{tab:cf_poisson}",
-    "\\begin{tabular}{lcccc}",
+    "\\begin{tabular}{lcc}",
     "\\toprule",
-    " & \\multicolumn{2}{c}{Trafficking} & \\multicolumn{2}{c}{Slave Labor} \\\\",
-    "\\cmidrule(lr){2-3} \\cmidrule(lr){4-5}",
-    " & Estimate & 95\\% CI & Estimate & 95\\% CI \\\\",
-    "\\midrule"
-  )
-
-  for (nm in names(cf_boot)) {
-    bmat <- cf_boot[[nm]]  # bootstrap matrix: N_BOOT x 2 (escaped_area_km2, resid_fs)
-    label_clean <- gsub("_", " ", nm)
-    label_clean <- tools::toTitleCase(label_clean)
-    # Compute point estimate and percentile CI from bootstrap matrix
-    point_est <- median(bmat[, "escaped_area_km2"], na.rm = TRUE)
-    ci_low    <- quantile(bmat[, "escaped_area_km2"], 0.025, na.rm = TRUE)
-    ci_high   <- quantile(bmat[, "escaped_area_km2"], 0.975, na.rm = TRUE)
-    # Use full-sample CF model point estimate if available
-    cf_mod <- all_models[[paste0("cf_poisson_", nm)]]
-    if (!is.null(cf_mod)) point_est <- coef(cf_mod)["escaped_area_km2"]
-    ci_str <- sprintf("[%.4f, %.4f]", ci_low, ci_high)
-    # Determine if TF or UE
-    if (grepl("tf", nm)) {
-      tex_lines <- c(tex_lines, sprintf(
-        "%s & %.4f & %s & & \\\\", label_clean, point_est, ci_str))
-    } else {
-      tex_lines <- c(tex_lines, sprintf(
-        "%s & & & %.4f & %s \\\\", label_clean, point_est, ci_str))
-    }
-  }
-
-  # Valid (not requested) replications, saved by 01_analysis.R (C-003)
-  valid_cells <- character(0)
-  for (nm in c("tf", "ue")) {
-    bm <- cf_boot[[nm]]
-    if (is.null(bm) || is.null(attr(bm, "n_valid"))) {
-      stop(sprintf("cf_bootstrap_results.rds has no n_valid for '%s'; rerun 01_analysis.R", nm))
-    }
-    valid_cells <- c(valid_cells, sprintf("\\multicolumn{2}{c}{%d / %d}",
-                                          attr(bm, "n_valid"), attr(bm, "n_boot")))
-  }
-  tex_lines <- c(tex_lines,
+    " & TF & UE \\\\",
     "\\midrule",
-    sprintf("Valid bootstrap replications & %s & %s \\\\", valid_cells[1], valid_cells[2]),
-    "Clustering & \\multicolumn{4}{c}{Municipality} \\\\",
+    sprintf("Escaped area & %s & %s \\\\", pt_cell("tf", "escaped_area_km2"), pt_cell("ue", "escaped_area_km2")),
+    sprintf("\\quad 95\\%% CI, municipality bootstrap (headline) & %s & %s \\\\",
+            fmt_ci(cf_boot$tf, "escaped_area_km2"), fmt_ci(cf_boot$ue, "escaped_area_km2")),
+    sprintf("\\quad 95\\%% CI, state-block bootstrap & %s & %s \\\\",
+            fmt_ci(cf_boot_state$tf, "escaped_area_km2"), fmt_ci(cf_boot_state$ue, "escaped_area_km2")),
+    sprintf("First-stage residual & %s & %s \\\\", pt_cell("tf", "resid_fs_full"), pt_cell("ue", "resid_fs_full")),
+    sprintf("\\quad 95\\%% CI, municipality bootstrap & %s & %s \\\\",
+            fmt_ci(cf_boot$tf, "resid_fs"), fmt_ci(cf_boot$ue, "resid_fs")),
+    sprintf("\\quad 95\\%% CI, state-block bootstrap & %s & %s \\\\",
+            fmt_ci(cf_boot_state$tf, "resid_fs"), fmt_ci(cf_boot_state$ue, "resid_fs")),
+    "\\midrule",
+    sprintf("Valid bootstrap replications (municipality) & %d / %d & %d / %d \\\\",
+            attr(cf_boot$tf, "n_valid"), attr(cf_boot$tf, "n_boot"),
+            attr(cf_boot$ue, "n_valid"), attr(cf_boot$ue, "n_boot")),
+    sprintf("Valid bootstrap replications (state block) & %d / %d & %d / %d \\\\",
+            attr(cf_boot_state$tf, "n_valid"), attr(cf_boot_state$tf, "n_boot"),
+            attr(cf_boot_state$ue, "n_valid"), attr(cf_boot_state$ue, "n_boot")),
     "\\bottomrule",
     "\\end{tabular}",
     "\\begin{tablenotes}[flushleft]",
     "\\small",
     "\\item \\textit{Notes:} Control function approach (Wooldridge, 2015).",
     "OLS first stage, Poisson second stage with first-stage residuals.",
-    "Percentile bootstrap CIs from municipality-cluster resampling.",
+    "Percentile bootstrap CIs. Headline: municipality-cluster resampling;",
+    "robustness: resampling whole states. The residual coefficient tests endogeneity",
+    "only if the instrument is valid.",
     "Municipality and year-quarter fixed effects included.",
     "\\end{tablenotes}",
     "\\end{threeparttable}",

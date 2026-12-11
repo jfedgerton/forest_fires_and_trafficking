@@ -28,6 +28,7 @@ OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
 
 set.seed(123)
 N_BOOT     <- 500        # bootstrap iterations for CF-Poisson
+N_BOOT_STATE <- 2000     # CF-Poisson state-block bootstrap draws (robustness, C-113)
 STRESS_REP <- 100        # stressTestR replications per grid point
 N_PERM     <- 2000       # P-c state x year block permutation draws (02, C-102)
 

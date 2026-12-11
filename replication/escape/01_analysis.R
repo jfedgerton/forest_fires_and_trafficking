@@ -246,15 +246,13 @@ for (i in seq_along(count_dvs)) {
     boot_se_esc <- sd(bmat[, "escaped_area_km2"], na.rm = TRUE)
     boot_se_res <- sd(bmat[, "resid_fs"], na.rm = TRUE)
 
-    cat(sprintf("  escaped_area_km2: coef=%.6e, boot_SE=%.6e, t=%.3f, p=%.4f\n",
-                pe_esc, boot_se_esc, pe_esc/boot_se_esc,
-                2 * pnorm(-abs(pe_esc/boot_se_esc))))
-    cat(sprintf("  resid_fs (endogeneity test): coef=%.6e, boot_SE=%.6e, t=%.3f, p=%.4f\n",
-                pe_res, boot_se_res, pe_res/boot_se_res,
-                2 * pnorm(-abs(pe_res/boot_se_res))))
-
+    # Percentile bootstrap CIs throughout (no normal-theory p-values) (C-113)
     ci_esc <- quantile(bmat[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
-    cat(sprintf("  escaped_area 95%% CI: [%.6e, %.6e]\n", ci_esc[1], ci_esc[2]))
+    ci_res <- quantile(bmat[, "resid_fs"], c(0.025, 0.975), na.rm = TRUE)
+    cat(sprintf("  escaped_area_km2: coef=%.6e, boot_SE=%.6e, 95%% percentile CI [%.6e, %.6e]\n",
+                pe_esc, boot_se_esc, ci_esc[1], ci_esc[2]))
+    cat(sprintf("  resid_fs (endogeneity test, assumes a valid instrument): coef=%.6e, boot_SE=%.6e, 95%% percentile CI [%.6e, %.6e]\n",
+                pe_res, boot_se_res, ci_res[1], ci_res[2]))
 
     all_models[[paste0("cf_poisson_", label)]] <- cf_full
   }
@@ -264,6 +262,73 @@ for (i in seq_along(count_dvs)) {
 
 # Save bootstrap results
 saveRDS(boot_results, file.path(OUT_DIR, "cf_bootstrap_results.rds"))
+
+# =============================================================================
+# PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (robustness; C-113)
+# =============================================================================
+# Same CF procedure as PART D (headline: municipality bootstrap), resampling
+# whole states with replacement. Percentile CIs. Expected cost on Roar: one
+# feols + one fepois per draw on ~290k rows, about 2-4 s per draw single-
+# threaded, so N_BOOT_STATE = 2000 x 2 outcomes takes about 2-4.5 h.
+cat("\n--- PART D2: CF IV-POISSON, STATE-BLOCK BOOTSTRAP (N_BOOT_STATE =", N_BOOT_STATE, ") ---\n")
+
+boot_results_state <- list()
+boot_states <- sort(unique(merged_esc$state_code))
+cat(sprintf("  States resampled: %d\n", length(boot_states)))
+
+for (i in seq_along(count_dvs)) {
+  dv_c <- count_dvs[i]
+  label <- sub("_count", "", dv_c)
+
+  bmat_s <- matrix(NA_real_, nrow = N_BOOT_STATE, ncol = 2,
+                   dimnames = list(NULL, c("escaped_area_km2", "resid_fs")))
+  boot_fail_msgs_s <- character(0)
+
+  for (b in seq_len(N_BOOT_STATE)) {
+    tryCatch({
+      draw_states <- sample(boot_states, replace = TRUE)
+      boot_key <- data.table(state_code = draw_states, boot_id = seq_along(draw_states))
+      boot_dt <- merged_esc[boot_key, on = "state_code", allow.cartesian = TRUE]
+
+      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
+      res_b <- residuals(fs_b, na.rm = FALSE)
+      stopifnot(length(res_b) == nrow(boot_dt))
+      boot_dt[, resid_fs := res_b]
+
+      cf_b <- fepois(as.formula(paste(dv_c, "~ escaped_area_km2 + resid_fs | code_muni + yq")),
+                     data = boot_dt)
+      if (!isTRUE(cf_b$convStatus)) stop("second-stage fepois did not converge")
+
+      bmat_s[b, "escaped_area_km2"] <- coef(cf_b)["escaped_area_km2"]
+      bmat_s[b, "resid_fs"]         <- coef(cf_b)["resid_fs"]
+    }, error = function(e) {
+      boot_fail_msgs_s <<- c(boot_fail_msgs_s, conditionMessage(e))
+    })
+    if (b %% 25 == 0) gc()
+    if (b %% 250 == 0) cat(sprintf("    state-block iteration %d\n", b))
+  }
+
+  n_valid_s <- sum(!is.na(bmat_s[, "escaped_area_km2"]))
+  attr(bmat_s, "n_valid") <- as.integer(n_valid_s)
+  attr(bmat_s, "n_boot")  <- as.integer(N_BOOT_STATE)
+  attr(bmat_s, "fail_messages") <- boot_fail_msgs_s
+  boot_results_state[[label]] <- bmat_s
+  cat(sprintf("  %s: valid state-block draws: %d / %d\n", toupper(label), n_valid_s, N_BOOT_STATE))
+  if (length(boot_fail_msgs_s) > 0) {
+    cat(sprintf("  State-block bootstrap failures: %d. Messages (count):\n", length(boot_fail_msgs_s)))
+    print(table(boot_fail_msgs_s))
+  }
+  if (n_valid_s < 0.95 * N_BOOT_STATE) {
+    stop(sprintf("CF state-block bootstrap (%s): only %d / %d valid draws (< 95%%)",
+                 label, n_valid_s, N_BOOT_STATE))
+  }
+  ci_esc_s <- quantile(bmat_s[, "escaped_area_km2"], c(0.025, 0.975), na.rm = TRUE)
+  ci_res_s <- quantile(bmat_s[, "resid_fs"], c(0.025, 0.975), na.rm = TRUE)
+  cat(sprintf("  escaped_area_km2 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_esc_s[1], ci_esc_s[2]))
+  cat(sprintf("  resid_fs 95%% percentile CI (state block): [%.6e, %.6e]\n", ci_res_s[1], ci_res_s[2]))
+}
+
+saveRDS(boot_results_state, file.path(OUT_DIR, "cf_bootstrap_state_results.rds"))
 
 # =============================================================================
 # PART E: HORSE RACE (escaped + contained + uncovered simultaneously)
