@@ -227,12 +227,26 @@ if (file.exists(FAILED_TILES_PATH)) {
   failed_tiles <- data.table(year = integer(), month = integer(), tile = character(), quarter = integer())
   cat("No failed_tiles.csv and no flagged rows: no failed tiles\n")
 }
-# Every flagged year-quarter must appear in failed_tiles.csv
-yq_flagged <- unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)])
-yq_in_file <- unique(failed_tiles[, paste0(year, "Q", quarter)])
+# Every flagged year-quarter must appear in failed_tiles.csv. (paste0 on zero
+# rows returns "Q", not character(0), so empty selections are guarded; round 3.)
+yq_flagged <- if (n_fail_rows > 0) unique(escape[n_failed_tiles > 0, paste0(year, "Q", quarter)]) else character(0)
+yq_in_file <- if (nrow(failed_tiles) > 0) unique(failed_tiles[, paste0(year, "Q", quarter)]) else character(0)
 if (length(setdiff(yq_flagged, yq_in_file)) > 0) {
   stop(sprintf("Year-quarters with n_failed_tiles > 0 missing from failed_tiles.csv: %s",
                paste(sort(setdiff(yq_flagged, yq_in_file)), collapse = ", ")))
+}
+# Stale or inconsistent failed_tiles.csv (round 3, code-reviewer N2): warn loudly.
+# Its quarters are still dropped below (user decision, 2026-12-10).
+yq_unflagged <- setdiff(yq_in_file, yq_flagged)
+if (length(yq_unflagged) > 0) {
+  msg <- sprintf("failed_tiles.csv lists year-quarters with no flagged escape rows: %s (stale file? these state-quarters are still dropped)",
+                 paste(sort(yq_unflagged), collapse = ", "))
+  cat(sprintf("\n******** WARNING: %s ********\n\n", msg)); warning(msg, call. = FALSE)
+}
+if (file.exists(FAILED_TILES_PATH) && file.mtime(FAILED_TILES_PATH) < file.mtime(ESCAPE_PATH)) {
+  msg <- sprintf("failed_tiles.csv is older than escape_quarterly.csv (%s < %s): it may be from an earlier classifier run",
+                 format(file.mtime(FAILED_TILES_PATH)), format(file.mtime(ESCAPE_PATH)))
+  cat(sprintf("\n******** WARNING: %s ********\n\n", msg)); warning(msg, call. = FALSE)
 }
 
 # MODIS tile -> states, copied from TILE_STATE_MAP in

@@ -97,6 +97,31 @@ base <- new_base("c001i"); write_synth(base, sd)
 r <- run_master(base, "none")
 check(r$status != 0 && any(grepl("n_failed_tiles", r$out, fixed = TRUE)), "(i) no n_failed_tiles column -> stop()")
 
+# (k) Round 3 (code-reviewer N2): warn loudly when failed_tiles.csv lists
+#     year-quarters with no flagged escape rows, or is older than escape_quarterly.csv
+sd <- make_synth(); sd$escape[year == 2016 & quarter == 3, n_failed_tiles := 1L]
+base <- new_base("c001k"); write_synth(base, sd)
+ft_path <- file.path(base, "code/escape_classification/output/escape/failed_tiles.csv")
+fwrite(data.table(year = c(2016L, 2017L), month = c(8L, 2L), tile = "h10v09", error = "mock"), ft_path)
+r <- run_master(base, "none")
+check(r$status == 0 && any(grepl("WARNING: failed_tiles.csv lists year-quarters with no flagged escape rows: 2017Q1", r$out, fixed = TRUE)),
+      "(k1) failed_tiles.csv quarter without flagged rows (2017Q1) -> runs with WARNING naming it")
+sd <- make_synth(); base <- new_base("c001k2"); write_synth(base, sd)
+ft_path <- file.path(base, "code/escape_classification/output/escape/failed_tiles.csv")
+fwrite(data.table(year = 2016L, month = 8L, tile = "h10v09", error = "mock"), ft_path)
+r <- run_master(base, "none")
+check(r$status == 0 && any(grepl("WARNING: failed_tiles.csv lists year-quarters with no flagged escape rows: 2016Q3", r$out, fixed = TRUE)),
+      "(k2) no flagged rows at all, failed_tiles.csv present -> runs with WARNING (no spurious stop)")
+esc_path <- file.path(base, "code/escape_classification/output/escape/escape_quarterly.csv")
+Sys.setFileTime(ft_path, file.mtime(esc_path) - 3600)
+r <- run_master(base, "none")
+check(r$status == 0 && any(grepl("WARNING: failed_tiles.csv is older than escape_quarterly.csv", r$out, fixed = TRUE)),
+      "(k3) failed_tiles.csv older than escape_quarterly.csv -> WARNING")
+Sys.setFileTime(ft_path, file.mtime(esc_path) + 3600)
+r <- run_master(base, "none")
+check(r$status == 0 && !any(grepl("is older than escape_quarterly.csv", r$out, fixed = TRUE)),
+      "(k3) newer failed_tiles.csv -> no age warning")
+
 # (j) master.R's TILE_STATE_MAP equals the classifier's (parsed from the .py)
 py <- readLines(file.path(ESC_DIR, "../../code/escape_classification/03_classify_fires.py"))
 s0 <- grep("^TILE_STATE_MAP = \\{", py); e0 <- grep("^\\}", py); e0 <- e0[e0 > s0][1]
