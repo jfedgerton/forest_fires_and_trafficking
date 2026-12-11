@@ -9,7 +9,8 @@ cat("\n\n============================================\n")
 cat("03_STRESS_TEST: MEASUREMENT PERTURBATION\n")
 cat("============================================\n\n")
 
-# stressTestR must be pre-installed at the pinned commit (no run-time install, C-009):
+# stressTestR must be pre-installed at the pinned commit (no run-time install, C-009);
+# any other commit stops unless ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1:
 #   remotes::install_github("jfedgerton/stressTestR@7bb34201ea1943232522b845cf2edcd41417a7f7")
 STRESSTESTR_SHA <- "7bb34201ea1943232522b845cf2edcd41417a7f7"
 if (!requireNamespace("stressTestR", quietly = TRUE)) {
@@ -20,10 +21,20 @@ st_version <- packageVersion("stressTestR")
 st_sha <- packageDescription("stressTestR")$RemoteSha
 if (is.null(st_sha) || is.na(st_sha)) st_sha <- ""
 cat(sprintf("stressTestR version %s, RemoteSha '%s'\n", st_version, st_sha))
-# 0.1.0 is the version at 7bb3420; for 0.1.0 require that exact commit
-if (st_version < "0.1.0" || (st_version == "0.1.0" && st_sha != STRESSTESTR_SHA)) {
-  stop(sprintf("stressTestR %s (RemoteSha '%s') is not the pinned commit 7bb3420 or later. Reinstall: remotes::install_github(\"jfedgerton/stressTestR@%s\")",
-               st_version, st_sha, STRESSTESTR_SHA))
+# Require the pinned commit whatever the version number (round 2). Override only
+# with ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1, logged loudly.
+if (st_sha != STRESSTESTR_SHA) {
+  if (identical(Sys.getenv("ESCAPE_ALLOW_STRESSTESTR_UNPINNED"), "1")) {
+    cat(strrep("!", 78), "\n", sep = "")
+    cat(sprintf("WARNING: UNPINNED stressTestR %s (RemoteSha '%s') used because ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1.\n",
+                st_version, st_sha))
+    cat(sprintf("WARNING: results are NOT reproducible against the pinned commit %s.\n", STRESSTESTR_SHA))
+    cat(strrep("!", 78), "\n", sep = "")
+    warning("UNPINNED stressTestR in use (ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1)")
+  } else {
+    stop(sprintf("stressTestR %s (RemoteSha '%s') is not the pinned commit 7bb3420. Reinstall: remotes::install_github(\"jfedgerton/stressTestR@%s\") or set ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1 to override",
+                 st_version, st_sha, STRESSTESTR_SHA))
+  }
 }
 library(stressTestR)
 

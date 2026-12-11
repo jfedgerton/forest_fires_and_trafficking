@@ -1,5 +1,6 @@
 # C-009: 03 must not install stressTestR at run time; it must stop() unless the
-# installed stressTestR is the pinned commit 7bb3420 (or a later version).
+# installed stressTestR is the pinned commit 7bb3420, whatever its version
+# (round 2). ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1 permits others, logged loudly.
 # Uses fake stressTestR builds in temporary libraries; never touches the network.
 args_all <- commandArgs(trailingOnly = FALSE)
 test_dir <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args_all, value = TRUE))))
@@ -26,7 +27,7 @@ make_fake <- function(version, sha) {
   stopifnot(dir.exists(file.path(lib, "stressTestR")))
   lib
 }
-run_load <- function(lib) {
+run_load <- function(lib, env = character(0)) {
   # Written to a script file (Rscript -e mangles backslashes)
   scr <- file.path(new_base("load"), "load.R")
   writeLines(c(sprintf('.libPaths(c("%s", .libPaths()))', lib),
@@ -34,7 +35,7 @@ run_load <- function(lib) {
                'source(file.path(test_dir, "helper_synth.R"))',
                sprintf('eval_block("%s", "^# stressTestR must be pre-installed", "^library[(]stressTestR[)]", globalenv())', f03),
                'cat("LOADED_OK", fill = TRUE)'), scr)
-  res <- suppressWarnings(system2("Rscript", scr, stdout = TRUE, stderr = TRUE))
+  res <- suppressWarnings(system2("Rscript", scr, stdout = TRUE, stderr = TRUE, env = env))
   st <- attr(res, "status"); if (is.null(st)) st <- 0L
   list(status = st, out = res)
 }
@@ -54,7 +55,14 @@ if (static_ok) {
   r <- run_load(make_fake("0.1.0", "7bb34201ea1943232522b845cf2edcd41417a7f7"))
   check(r$status == 0 && any(grepl("LOADED_OK", r$out)), "(e) 0.1.0 at 7bb3420 -> loads")
   r <- run_load(make_fake("0.2.0", NULL))
-  check(r$status == 0 && any(grepl("LOADED_OK", r$out)), "(f) later version -> loads")
+  check(r$status != 0 && any(grepl("7bb3420", r$out)), "(f) later version without the pinned RemoteSha -> stop()")
+  r <- run_load(make_fake("0.2.0", "aaaa000000000000000000000000000000000000"))
+  check(r$status != 0, "(g) later version at another commit -> stop()")
+  r <- run_load(make_fake("0.2.0", "7bb34201ea1943232522b845cf2edcd41417a7f7"))
+  check(r$status == 0 && any(grepl("LOADED_OK", r$out)), "(h) any version at the pinned RemoteSha -> loads")
+  r <- run_load(make_fake("0.2.0", NULL), env = "ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1")
+  check(r$status == 0 && any(grepl("LOADED_OK", r$out)) && any(grepl("UNPINNED", r$out)),
+        "(i) override ESCAPE_ALLOW_STRESSTESTR_UNPINNED=1 -> loads with a loud UNPINNED warning")
 } else {
   check(FALSE, "(b-f) load checks not run: 03 still installs at run time (would hit the network)")
 }
