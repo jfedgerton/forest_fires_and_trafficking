@@ -79,7 +79,9 @@ f03 <- file.path(ESC_DIR, "03_stress_test.R")
 env <- new.env()
 env$OUT_DIR <- new_base("c003d")
 env$error_grid <- c(0, 0.25, 0.5, 1, 2)
-env$stress_results <- list(treat_a = list(ok = TRUE), treat_b = list(ok = FALSE))
+env$STRESS_REP <- 2L
+ok_res <- data.frame(error_sd = rep(env$error_grid, each = 2), p.value = 0.01)
+env$stress_results <- list(treat_a = list(ok = TRUE, results = ok_res), treat_b = list(ok = FALSE, results = ok_res))
 env$tipping_points <- function(s, ...) {
   if (!s$ok) stop("mock tipping failure")
   data.frame(parameter = "error_sd", tipping_value = 0.5, .scenario = 3L, probability = 0.6, n = 100L)

@@ -250,6 +250,33 @@ cat("--- TIPPING POINTS ---\n")
 
 tp_results <- list()
 
+# Successful fits per grid point (G-007, round 2). stressTestR returns NA from
+# tipping_points() both when no grid value meets the criterion and when fits
+# failed, so count non-NA p.value per grid point in s$results first (assumes
+# s$results has columns error_sd and p.value; stops if not). Any grid point
+# with 0 successful fits stops the run (results saved first); dropped fits
+# (requested STRESS_REP minus successful) are logged per grid point.
+saveRDS(stress_results, file.path(OUT_DIR, "stress_test_results.rds"))
+zero_fit <- character(0)
+for (nm in names(stress_results)) {
+  s <- stress_results[[nm]]
+  if (is.null(s)) next
+  res_s <- s$results
+  if (is.null(res_s) || !all(c("error_sd", "p.value") %in% names(res_s))) {
+    stop(sprintf("stress result '%s': s$results is missing or lacks error_sd / p.value; cannot count successful fits per grid point (G-007)", nm))
+  }
+  for (g in error_grid) {
+    at_g <- abs(res_s$error_sd - g) < 1e-12
+    n_ok <- sum(at_g & !is.na(res_s$p.value))
+    cat(sprintf("  %-40s error_sd = %g: %d / %d fits ok (%d dropped)\n", nm, g, n_ok, STRESS_REP, STRESS_REP - n_ok))
+    if (n_ok == 0) zero_fit <- c(zero_fit, sprintf("%s at error_sd = %g", nm, g))
+  }
+}
+if (length(zero_fit) > 0) {
+  stop(sprintf("stress test: no successful fits at %d grid point(s): %s. A tipping value of NA there would be indistinguishable from 'not found' (G-007)",
+               length(zero_fit), paste(zero_fit, collapse = "; ")))
+}
+
 for (nm in names(stress_results)) {
   s <- stress_results[[nm]]
   if (is.null(s)) next
