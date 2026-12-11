@@ -165,6 +165,111 @@ if (length(iv_mods_tf) > 0) {
 }
 
 # =============================================================================
+# PART C2: PROVISIONAL PRIMARY FAMILY (C-120): REDUCED FORM AND TOTAL-FIRE IV
+# =============================================================================
+# Family (8 hypotheses): reduced form (outcome ~ vpd_max_q) and total-fire IV
+# (total_fire_area_km2 instrumented by vpd_max_q), for TF and UE, count and
+# binary outcomes. PROVISIONAL: to be revisited after diagnostic D3.
+# Romano-Wolf step-down adjusted p-values from a municipality-cluster pairs
+# bootstrap (N_RW draws, seed 123): each draw resamples municipalities with
+# replacement (each copy its own FE and cluster id), refits the family and
+# stores t* = (b* - b_hat) / se* (two-way clustered on copy id and year-quarter).
+# p_k = (1 + #{max over remaining hypotheses of |t*| >= |t_(k)|}) / (1 + B_valid),
+# made monotone in the order of |t|. Stops if < 95% of draws are valid.
+# Expected cost on Roar: 2 multi-outcome fits per draw on ~290k rows, about
+# 3-6 s per draw single-threaded, so N_RW = 1000 takes about 1-1.7 h.
+cat("\n--- PART C2: PROVISIONAL PRIMARY FAMILY (RF + total-fire IV), Romano-Wolf (N_RW =", N_RW, ") ---\n")
+
+fam_dvs <- c(count_dvs, binary_dvs)
+# Bootstrap formulas: FE and cluster on the bootstrap copy id
+fam_fml_rf_b <- as.formula(paste0("c(", paste(fam_dvs, collapse = ", "), ") ~ vpd_max_q | boot_id + yq"))
+fam_fml_iv_b <- as.formula(paste0("c(", paste(fam_dvs, collapse = ", "),
+                                  ") ~ 1 | boot_id + yq | total_fire_area_km2 ~ vpd_max_q"))
+for (i in seq_along(count_dvs)) {
+  label <- sub("_count", "", count_dvs[i])
+  for (form in c("count", "binary")) {
+    dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
+    all_models[[paste0("rf_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("    RF error:", e$message, "\n"); NULL })
+    all_models[[paste0("iv_total_", form, "_", label)]] <- tryCatch(
+      feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
+            data = merged_esc, cluster = ~code_muni + yq),
+      error = function(e) { cat("    IV total error:", e$message, "\n"); NULL })
+  }
+}
+# Family in a fixed order: estimator x (form, outcome)
+fam_key <- data.table(estimator = rep(c("rf", "iv_total"), each = 2L * length(count_dvs)),
+                      form = rep(rep(c("count", "binary"), each = length(count_dvs)), 2L),
+                      dv = rep(sub("_count", "", count_dvs), 4L))
+fam_key[, model := paste0(estimator, "_", form, "_", dv)]
+fam_key[, lhs := ifelse(form == "count", paste0(dv, "_count"), paste0(dv, "_binary"))]
+for (nm in fam_key$model) {
+  if (is.null(all_models[[nm]])) stop(sprintf("Primary family model %s failed; Romano-Wolf needs all 8", nm))
+}
+fam_coef <- sapply(fam_key$model, function(nm) unname(coef(all_models[[nm]])[1]))
+fam_se   <- sapply(fam_key$model, function(nm) unname(se(all_models[[nm]])[1]))
+fam_p    <- sapply(fam_key$model, function(nm) unname(pvalue(all_models[[nm]])[1]))
+fam_t    <- fam_coef / fam_se
+
+rw_cols <- unique(c("code_muni", "yq", "vpd_max_q", "total_fire_area_km2", fam_dvs))
+rw_base <- merged_esc[, ..rw_cols]
+rw_munis <- unique(rw_base$code_muni)
+t_star <- matrix(NA_real_, nrow = N_RW, ncol = nrow(fam_key), dimnames = list(NULL, fam_key$model))
+rw_fail_msgs <- character(0)
+set.seed(123)
+for (b in seq_len(N_RW)) {
+  tryCatch({
+    boot_key <- data.table(code_muni = sample(rw_munis, replace = TRUE))
+    boot_key[, boot_id := .I]
+    boot_dt <- rw_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
+    ct_rf <- coeftable(feols(fam_fml_rf_b, data = boot_dt, cluster = ~boot_id + yq))
+    ct_iv <- coeftable(feols(fam_fml_iv_b, data = boot_dt, cluster = ~boot_id + yq))
+    if (nrow(ct_rf) != length(fam_dvs) || nrow(ct_iv) != length(fam_dvs)) stop("family fit returned too few outcomes")
+    for (k in seq_len(nrow(fam_key))) {
+      ct <- if (fam_key$estimator[k] == "rf") ct_rf else ct_iv
+      row <- which(as.character(ct$lhs) == fam_key$lhs[k])
+      t_star[b, k] <- (ct[["Estimate"]][row] - fam_coef[k]) / ct[["Std. Error"]][row]
+    }
+  }, error = function(e) {
+    rw_fail_msgs <<- c(rw_fail_msgs, conditionMessage(e))
+  })
+  if (b %% 250 == 0) cat(sprintf("    RW draw %d / %d\n", b, N_RW))
+}
+rw_valid <- stats::complete.cases(t_star)
+n_rw_valid <- sum(rw_valid)
+cat(sprintf("  Valid RW bootstrap draws: %d / %d\n", n_rw_valid, N_RW))
+if (length(rw_fail_msgs) > 0) print(table(rw_fail_msgs))
+if (n_rw_valid < 0.95 * N_RW) stop(sprintf("Romano-Wolf bootstrap: only %d / %d valid draws (< 95%%)", n_rw_valid, N_RW))
+
+# Step-down
+abs_t <- abs(fam_t)
+ord <- order(abs_t, decreasing = TRUE)
+abs_tstar <- abs(t_star[rw_valid, , drop = FALSE])
+p_rw <- rep(NA_real_, length(abs_t))
+p_prev <- 0
+for (k in seq_along(ord)) {
+  rem <- ord[k:length(ord)]
+  max_t <- apply(abs_tstar[, rem, drop = FALSE], 1, max)
+  p_k <- (1 + sum(max_t >= abs_t[ord[k]])) / (1 + n_rw_valid)
+  p_prev <- max(p_prev, p_k)
+  p_rw[ord[k]] <- p_prev
+}
+rw_tab <- data.table(family = "provisional primary family (revisit after D3)",
+                     estimator = fam_key$estimator, form = fam_key$form, dv = fam_key$dv,
+                     coef = fam_coef, se = fam_se, t = fam_t, p_unadj = fam_p, p_rw = p_rw,
+                     n_obs = sapply(fam_key$model, function(nm) nobs(all_models[[nm]])),
+                     B = as.integer(N_RW), n_valid = as.integer(n_rw_valid), seed = 123L)
+cat("  PROVISIONAL primary family (RF + total-fire IV; revisit after D3), Romano-Wolf adjusted p-values:\n")
+print(rw_tab)
+fwrite(rw_tab, file.path(OUT_DIR, "rw_primary_family.csv"))
+saveRDS(list(t_star = t_star, t_obs = setNames(fam_t, fam_key$model), fail_messages = rw_fail_msgs,
+             B = as.integer(N_RW), seed = 123L),
+        file.path(OUT_DIR, "rw_primary_family_draws.rds"))
+rm(rw_base, t_star, abs_tstar)
+
+# =============================================================================
 # PART D: CONTROL FUNCTION IV-POISSON (Wooldridge 2015)
 # =============================================================================
 cat("\n--- PART D: CF IV-POISSON (N_BOOT =", N_BOOT, ") ---\n")

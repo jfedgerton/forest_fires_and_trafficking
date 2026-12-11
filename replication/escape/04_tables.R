@@ -194,6 +194,45 @@ if (length(iv_mods) > 0) {
 }
 
 # =============================================================================
+# TABLE 4B: PROVISIONAL PRIMARY FAMILY, ROMANO-WOLF (C-120)
+# =============================================================================
+cat("\n--- TABLE 4B: PROVISIONAL PRIMARY FAMILY (RF + total-fire IV), Romano-Wolf ---\n")
+
+rw_file <- file.path(OUT_DIR, "rw_primary_family.csv")
+if (!file.exists(rw_file)) stop("rw_primary_family.csv not found; rerun 01_analysis.R")
+rw_tab <- fread(rw_file)
+tex_lines <- c(
+  "\\begin{table}[htbp]",
+  "\\centering",
+  "\\begin{threeparttable}",
+  "\\caption{Provisional Primary Family: Reduced Form and Total-Fire IV, Romano--Wolf Adjusted $p$-values}",
+  "\\label{tab:primary_family_rw}",
+  "\\begin{tabular}{lllccccc}",
+  "\\toprule",
+  "Estimator & Outcome & Form & Coef. & SE & $p$ & Romano--Wolf $p$ & N \\\\",
+  "\\midrule")
+for (r in seq_len(nrow(rw_tab))) {
+  tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %.4f & %.4f & %.4f & %.4f & %s \\\\",
+    if (rw_tab$estimator[r] == "rf") "Reduced form (VPD)" else "IV (total fire area)",
+    toupper(rw_tab$dv[r]), rw_tab$form[r], rw_tab$coef[r], rw_tab$se[r], rw_tab$p_unadj[r], rw_tab$p_rw[r],
+    format(rw_tab$n_obs[r], big.mark = ",")))
+}
+tex_lines <- c(tex_lines,
+  "\\bottomrule",
+  "\\end{tabular}",
+  "\\begin{tablenotes}[flushleft]",
+  "\\small",
+  "\\item \\textit{Notes:} Provisional primary family (8 hypotheses), to be revisited after diagnostic D3.",
+  "Coefficients, SEs and unadjusted $p$: two-way clustered (municipality, year-quarter).",
+  sprintf("Romano--Wolf step-down $p$: municipality-cluster pairs bootstrap, B = %d (%d valid), seed 123.",
+          rw_tab$B[1], rw_tab$n_valid[1]),
+  "Municipality and year-quarter fixed effects.",
+  "\\end{tablenotes}",
+  "\\end{threeparttable}",
+  "\\end{table}")
+write_tex(tex_lines, "tab_primary_family_rw.tex")
+
+# =============================================================================
 # TABLE 5: CF IV-POISSON (manual from bootstrap)
 # =============================================================================
 cat("\n--- TABLE 5: CF IV-POISSON ---\n")
