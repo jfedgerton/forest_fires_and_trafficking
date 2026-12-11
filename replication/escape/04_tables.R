@@ -762,5 +762,59 @@ if (file.exists(tp_file)) {
   cat("  Tipping-point summary not found; skipping.\n")
 }
 
+# =============================================================================
+# TABLE 15: S1 NOISE IN WITHIN-MUNI SD UNITS (RF, TOTAL-FIRE IV) (C-118)
+# TABLE 16: R6 SYSTEMATIC INJECTION (P2, P4) (C-118)
+# =============================================================================
+cat("\n--- TABLES 15-16: S1 AND R6 TIPPING VALUES ---\n")
+
+crit_label <- c(share_not_sig = "not significant", share_ci_covers_0 = "CI covers 0",
+                share_sign_flip = "sign flip", share_below_half = "$|\\beta| < 0.5|\\beta_0|$",
+                share_sig_status_change = "significance status changes")
+s1_file <- file.path(OUT_DIR, "stress_s1_tipping.csv")
+if (file.exists(s1_file)) {
+  s1t <- fread(s1_file)
+  tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
+                 "\\caption{S1: Classical Noise in Within-Municipality SD Units (Reduced Form and Total-Fire IV)}",
+                 "\\label{tab:stress_s1}", "\\begin{tabular}{lllll}", "\\toprule",
+                 "Perturbation & Estimator & Outcome & Criterion & Tipping value \\\\", "\\midrule")
+  for (r in seq_len(nrow(s1t))) {
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %s & %s \\\\",
+      gsub("_", " ", s1t$perturbation[r]), gsub("_", " ", s1t$estimator[r]), gsub("_", "\\\\_", s1t$dv[r]),
+      crit_label[[s1t$criterion[r]]], s1t$tipping[r]))
+  }
+  tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
+    "\\item \\textit{Notes:} Noise SD in multiples of the within-municipality SD (treatment, count outcomes);",
+    "binary outcomes flipped with the stated probability. Tipping value: first grid value at which at least",
+    sprintf("50\\%% of %d replications meet the criterion; otherwise not found on the grid.", S1_REP),
+    "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
+  write_tex(tex_lines, "tab_stress_s1.tex")
+} else {
+  cat("  stress_s1_tipping.csv not found; skipping.\n")
+}
+
+r6_file <- file.path(OUT_DIR, "stress_r6_tipping.csv")
+if (file.exists(r6_file)) {
+  r6t <- fread(r6_file)
+  tex_lines <- c("\\begin{table}[htbp]", "\\centering", "\\begin{threeparttable}",
+                 "\\caption{R6: Systematic Measurement-Error Injection}",
+                 "\\label{tab:stress_r6}", "\\begin{tabular}{llllll}", "\\toprule",
+                 "Process & Statistic & Outcome & Criterion & Tipping $\\delta$ & Plausible bound \\\\", "\\midrule")
+  for (r in seq_len(nrow(r6t))) {
+    tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %s & %s & %s \\\\",
+      r6t$process[r], gsub("_", " ", r6t$statistic[r]), gsub("_", "\\\\_", r6t$dv[r]),
+      crit_label[[r6t$criterion[r]]], r6t$tipping_delta[r], r6t$plausibility_bound[r]))
+  }
+  tex_lines <- c(tex_lines, "\\bottomrule", "\\end{tabular}", "\\begin{tablenotes}[flushleft]", "\\small",
+    "\\item \\textit{Notes:} P2: positive rescue quarters deleted with probability $\\delta$ times the",
+    "empirical quantile of total fire area (fire-induced detection). P4: rescue quarters shifted by one",
+    "quarter with probability $\\delta$ (date misdating). P1 and P3 not run. Tipping $\\delta$: first grid",
+    sprintf("value at which at least 50\\%% of %d replications meet the criterion.", R6_REP),
+    "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
+  write_tex(tex_lines, "tab_stress_r6.tex")
+} else {
+  cat("  stress_r6_tipping.csv not found; skipping.\n")
+}
+
 cat("\n=== 04_tables.R complete ===\n")
 cat(sprintf("Tables written to: %s\n", tab_dir))

@@ -34,6 +34,8 @@ N_BOOT     <- 500        # bootstrap iterations for CF-Poisson
 N_BOOT_STATE <- 2000     # CF-Poisson state-block bootstrap draws (robustness, C-113)
 STRESS_REP <- 100        # stressTestR replications per grid point
 N_PERM     <- 2000       # P-c state x year block permutation draws (02, C-102)
+S1_REP     <- 500        # S1 noise replications per grid point (03, C-118)
+R6_REP     <- 200        # R6 systematic-injection replications per grid point (03, C-118)
 
 # Create output directory
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
