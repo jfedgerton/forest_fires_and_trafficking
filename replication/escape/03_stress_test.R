@@ -74,7 +74,7 @@ ols_count_estimator <- function(dv) {
   function(d) {
     mod <- tryCatch(
       fixest::feols(as.formula(paste(dv, "~ escaped_area_km2 | code_muni + yq")),
-                    data = d, cluster = ~code_muni + yq),
+                    data = d, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) NULL)
     if (is.null(mod)) {
       return(data.frame(estimate = NA_real_, std.error = NA_real_, p.value = NA_real_))
@@ -112,7 +112,7 @@ ols_binary_estimator <- function(dv) {
   function(d) {
     mod <- tryCatch(
       fixest::feols(as.formula(paste(dv, "~ escaped_area_km2 | code_muni + yq")),
-                    data = d, cluster = ~code_muni + yq),
+                    data = d, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) NULL)
     if (is.null(mod)) {
       return(data.frame(estimate = NA_real_, std.error = NA_real_, p.value = NA_real_))
@@ -394,7 +394,7 @@ st_fml_iv <- function(dvs) as.formula(paste0("c(", paste(dvs, collapse = ", "),
                                              ") ~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q"))
 # One multi-outcome fit -> data.table(dv, estimate, std_error, p_value); NULL on error
 st_fit <- function(fml, d) {
-  ct <- tryCatch(coeftable(feols(fml, data = d, cluster = ~code_muni + yq)), error = function(e) NULL)
+  ct <- tryCatch(coeftable(feols(fml, data = d, cluster = ~code_muni + yq, fixef.rm = "singletons")), error = function(e) NULL)
   if (is.null(ct)) return(NULL)
   data.table(dv = as.character(ct$lhs), estimate = ct[["Estimate"]],
              std_error = ct[["Std. Error"]], p_value = ct[[grep("^Pr", names(ct))]])
@@ -677,7 +677,7 @@ for (sp in r6_specs) {
       }
       for (stat in sp$stats) {
         if (stat == "hr_wald") {
-          m <- tryCatch(feols(r6_fml_hr, data = d, cluster = ~code_muni + yq), error = function(e) NULL)
+          m <- tryCatch(feols(r6_fml_hr, data = d, cluster = ~code_muni + yq, fixef.rm = "singletons"), error = function(e) NULL)
           res <- NULL
           if (!is.null(m)) {
             res <- data.table(dv = character(), estimate = numeric(), std_error = numeric(), p_value = numeric())

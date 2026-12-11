@@ -49,30 +49,30 @@ for (i in seq_along(count_dvs)) {
   # (a) Continuous: max_properties_crossed
   robust_models[[paste0("alt_maxprop_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ max_properties_crossed | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   robust_models[[paste0("alt_maxprop_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ max_properties_crossed | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   # IV with max_properties_crossed
   robust_models[[paste0("alt_maxprop_iv_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | max_properties_crossed ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
 
   # (b) log(1 + escaped area km2). The column is named escaped_intensive upstream,
   # but it includes all zeros, so it is not an intensive margin (C-121).
   robust_models[[paste0("alt_log1p_escaped_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ escaped_intensive | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   robust_models[[paste0("alt_log1p_escaped_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ escaped_intensive | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 }
 
@@ -105,17 +105,17 @@ if (!file.exists(geo_file)) {
 
     robust_models[[paste0("alt_share_count_", label)]] <- tryCatch(
       feols(as.formula(paste(dv_c, "~ escaped_share_area | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
     robust_models[[paste0("alt_share_binary_", label)]] <- tryCatch(
       feols(as.formula(paste(dv_b, "~ escaped_share_area | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
     robust_models[[paste0("alt_share_iv_count_", label)]] <- tryCatch(
       feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_share_area ~ vpd_max_q")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
   }
   merged_esc[, escaped_share_area := NULL]
@@ -137,7 +137,7 @@ cat("  IV: contained_area_km2 instrumented by vpd_max_q (= RF / pi_contained)\n\
 # First stage for contained
 robust_models[["contained_check_fs"]] <- tryCatch(
   feols(contained_area_km2 ~ vpd_max_q | code_muni + yq,
-        data = merged_esc, cluster = ~code_muni + yq),
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
   error = function(e) { cat("  FS error:", e$message, "\n"); NULL })
 
 for (i in seq_along(count_dvs)) {
@@ -148,18 +148,18 @@ for (i in seq_along(count_dvs)) {
   # Naive OLS with contained only
   robust_models[[paste0("contained_check_naive_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ contained_area_km2 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   # IV with contained instrumented by VPD
   robust_models[[paste0("contained_check_iv_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | contained_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
 
   robust_models[[paste0("contained_check_iv_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | contained_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  IV binary error:", e$message, "\n"); NULL })
 }
 
@@ -212,7 +212,7 @@ for (i in seq_along(count_dvs)) {
     nm_a <- paste0("placebo_lead_", form, "_", label)
     robust_models[[nm_a]] <- tryCatch(
       feols(as.formula(paste(dv, "~ vpd_max_q + vpd_lead1 | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  P-a error:", e$message, "\n"); NULL })
     m <- robust_models[[nm_a]]
     if (!is.null(m)) {
@@ -230,7 +230,7 @@ for (i in seq_along(count_dvs)) {
     nm_b <- paste0("placebo_lagdv_", form, "_", label)
     robust_models[[nm_b]] <- tryCatch(
       feols(as.formula(paste0(dv, "_lag1 ~ vpd_max_q + vpd_lag1 | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  P-b error:", e$message, "\n"); NULL })
     m <- robust_models[[nm_b]]
     if (!is.null(m)) {
@@ -272,7 +272,7 @@ perm_lookup <- merged_esc[, .(code_muni, src_year = year, quarter, src_vpd = vpd
 
 # Observed statistics (unpermuted residualised VPD; equals the VPD reduced form by FWL)
 merged_esc[, vpd_perm := vpd_resid]
-obs_rf <- coeftable(feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq))
+obs_rf <- coeftable(feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"))
 stopifnot(nrow(obs_rf) == length(perm_dvs))
 t_obs_rf <- setNames(obs_rf[["t value"]], obs_rf$lhs)[perm_dvs]
 
@@ -303,7 +303,7 @@ for (b in seq_len(N_PERM)) {
   merged_esc[perm_lookup, vpd_perm := i.src_vpd, on = .(code_muni, src_year, quarter)]
 
   tryCatch({
-    fit_rf <- feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq)
+    fit_rf <- feols(perm_fml_rf, data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons")
     ct_rf <- coeftable(fit_rf)
     perm_t_rf[b, ] <- setNames(ct_rf[["t value"]], ct_rf$lhs)[perm_dvs]
     perm_nobs[b] <- as.integer(nobs(fit_rf[[1]]))
@@ -381,12 +381,12 @@ for (thresh in c(0.50, 0.25)) {
 
     robust_models[[paste0("excl_uncov", pct_label, "_iv_count_", label)]] <- tryCatch(
       feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-            data = sub_dt, cluster = ~code_muni + yq),
+            data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
     robust_models[[paste0("excl_uncov", pct_label, "_iv_binary_", label)]] <- tryCatch(
       feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-            data = sub_dt, cluster = ~code_muni + yq),
+            data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  error:", e$message, "\n"); NULL })
   }
 }
@@ -443,12 +443,12 @@ if (!file.exists(cov_file)) {
         dv <- if (form == "count") dv_c else dv_b
         robust_models[[paste0("car_cov", pct_label, "_rf_", form, "_", label)]] <- tryCatch(
           feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-                data = sub_dt, cluster = ~code_muni + yq),
+                data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
           error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
 
         robust_models[[paste0("car_cov", pct_label, "_ivtot_", form, "_", label)]] <- tryCatch(
           feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
-                data = sub_dt, cluster = ~code_muni + yq),
+                data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
           error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
       }
     }
@@ -482,18 +482,18 @@ for (i in seq_along(count_dvs)) {
   # Include the state-quarter leave-one-out mean as an additional control
   robust_models[[paste0("stateq_loo_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ escaped_area_km2 + stateq_loo_escaped | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   robust_models[[paste0("stateq_loo_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ escaped_area_km2 + stateq_loo_escaped | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   # IV with the state-quarter leave-one-out control
   robust_models[[paste0("stateq_loo_iv_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ stateq_loo_escaped | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
 }
 
@@ -548,7 +548,7 @@ if (!file.exists(adj_file)) {
       dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
       robust_models[[paste0("slx_rf_", form, "_", label)]] <- tryCatch(
         feols(as.formula(paste(dv, "~ vpd_max_q + nbr_vpd_max_q | code_muni + yq")),
-              data = merged_esc, cluster = ~code_muni + yq),
+              data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) { cat("  SLX error:", e$message, "\n"); NULL })
     }
   }
@@ -587,12 +587,12 @@ for (i in seq_along(count_dvs)) {
 
   robust_models[[paste0("season_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ esc_q1 + esc_q2 + esc_q3 + esc_q4 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 
   robust_models[[paste0("season_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ esc_q1 + esc_q2 + esc_q3 + esc_q4 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("  error:", e$message, "\n"); NULL })
 }
 
@@ -617,20 +617,20 @@ for (i in seq_along(count_dvs)) {
     # Baseline reduced form (municipality + year-quarter FE)
     robust_models[[paste0("ufyq_rf_base_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  RF base error:", e$message, "\n"); NULL })
 
     # Reduced form, municipality + state^year-quarter FE
     robust_models[[paste0("ufyq_rf_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + state_code^yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  RF uf^yq error:", e$message, "\n"); NULL })
 
     # Total-fire IV (total_fire_area_km2 instrumented by VPD), municipality +
     # state^year-quarter FE; the baseline is iv_total_<form>_<label> in all_models (01)
     robust_models[[paste0("ufyq_ivtot_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ 1 | code_muni + state_code^yq | total_fire_area_km2 ~ vpd_max_q")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  IV uf^yq error:", e$message, "\n"); NULL })
   }
 }
@@ -667,12 +667,12 @@ for (start_yr in c(2014L, 2016L, 2019L)) {
 
       robust_models[[paste0("start", start_yr, "_rf_", form, "_", label)]] <- tryCatch(
         feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-              data = sub_dt, cluster = ~code_muni + yq),
+              data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) { cat("  RF error:", e$message, "\n"); NULL })
 
       robust_models[[paste0("start", start_yr, "_ivtot_", form, "_", label)]] <- tryCatch(
         feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
-              data = sub_dt, cluster = ~code_muni + yq),
+              data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) { cat("  IV error:", e$message, "\n"); NULL })
     }
   }
@@ -725,12 +725,12 @@ for (k in 1:2) {
 
       robust_models[[paste0("lag", k, "_rf_", form, "_", label)]] <- tryCatch(
         feols(as.formula(paste(dv, "~", vpd_k, "| code_muni + yq")),
-              data = merged_esc, cluster = ~code_muni + yq),
+              data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) { cat("  RF lag error:", e$message, "\n"); NULL })
 
       robust_models[[paste0("lag", k, "_ivtot_", form, "_", label)]] <- tryCatch(
         feols(as.formula(paste(dv, "~ 1 | code_muni + yq |", tot_k, "~", vpd_k)),
-              data = merged_esc, cluster = ~code_muni + yq),
+              data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) { cat("  IV lag error:", e$message, "\n"); NULL })
     }
   }
@@ -742,7 +742,7 @@ for (i in seq_along(count_dvs)) {
     dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
     robust_models[[paste0("lagj_rf_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ vpd_max_q + vpd_max_q_lag1 + vpd_max_q_lag2 | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("  joint RF lag error:", e$message, "\n"); NULL })
   }
 }
@@ -843,7 +843,7 @@ ar_set_summary <- function(grid, pvals, p_limit) {
 }
 fs_ar_limit <- tryCatch(
   feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
-        data = merged_esc, cluster = ~code_muni + yq),
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
   error = function(e) { cat("  AR limit (first stage) error:", e$message, "\n"); NULL })
 p_limit <- if (is.null(fs_ar_limit)) NA_real_ else unname(pvalue(fs_ar_limit)["vpd_max_q"])
 cat(sprintf("  AR p-value limit as |beta0| -> Inf (first-stage test): %.4f\n", p_limit))
@@ -871,7 +871,7 @@ for (i in seq_along(count_dvs)) {
       merged_esc[, ar_y := get(dv_c) - grid[g] * escaped_area_km2]
       ar_mod <- tryCatch(
         feols(ar_y ~ vpd_max_q | code_muni + yq,
-              data = merged_esc, cluster = ~code_muni + yq),
+              data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) NULL)
       if (!is.null(ar_mod)) {
         ar_pvals[g] <- pvalue(ar_mod)["vpd_max_q"]
@@ -900,7 +900,7 @@ for (i in seq_along(count_dvs)) {
       merged_esc[, ar_y := get(dv_b) - grid_b[g] * escaped_area_km2]
       ar_mod <- tryCatch(
         feols(ar_y ~ vpd_max_q | code_muni + yq,
-              data = merged_esc, cluster = ~code_muni + yq),
+              data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
         error = function(e) NULL)
       if (!is.null(ar_mod)) {
         ar_pvals_b[g] <- pvalue(ar_mod)["vpd_max_q"]
@@ -952,7 +952,7 @@ for (st in states) {
     # IV count
     mod_c <- tryCatch(
       feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-            data = sub_dt, cluster = ~code_muni + yq),
+            data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) {
         loo_failures <<- rbind(loo_failures, data.table(
           state_dropped = st, dv = label, spec = "iv_count", error = conditionMessage(e)))
@@ -971,7 +971,7 @@ for (st in states) {
     # IV binary
     mod_b <- tryCatch(
       feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-            data = sub_dt, cluster = ~code_muni + yq),
+            data = sub_dt, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) {
         loo_failures <<- rbind(loo_failures, data.table(
           state_dropped = st, dv = label, spec = "iv_binary", error = conditionMessage(e)))

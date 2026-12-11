@@ -43,12 +43,12 @@ for (i in seq_along(count_dvs)) {
   # With singleton removal (fixef.rm = "perfect_fit", set explicitly in master.R)
   all_models[[paste0("naive_ols_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ escaped_area_km2 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    OLS count error:", e$message, "\n"); NULL })
 
   all_models[[paste0("naive_ols_log1p_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_l, "~ escaped_area_km2 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    OLS log1p error:", e$message, "\n"); NULL })
 
   all_models[[paste0("naive_ppml_", label)]] <- tryCatch(
@@ -58,7 +58,7 @@ for (i in seq_along(count_dvs)) {
 
   all_models[[paste0("naive_ols_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ escaped_area_km2 | code_muni + yq")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    OLS binary error:", e$message, "\n"); NULL })
 
   # Without singleton removal
@@ -93,17 +93,17 @@ cat("\n--- PART B: FIRST STAGE ---\n")
 
 all_models[["fs_escaped"]] <- tryCatch(
   feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
-        data = merged_esc, cluster = ~code_muni + yq),
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
   error = function(e) { cat("  FS escaped error:", e$message, "\n"); NULL })
 
 all_models[["fs_contained"]] <- tryCatch(
   feols(contained_area_km2 ~ vpd_max_q | code_muni + yq,
-        data = merged_esc, cluster = ~code_muni + yq),
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
   error = function(e) { cat("  FS contained error:", e$message, "\n"); NULL })
 
 all_models[["fs_total"]] <- tryCatch(
   feols(total_fire_area_km2 ~ vpd_max_q | code_muni + yq,
-        data = merged_esc, cluster = ~code_muni + yq),
+        data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
   error = function(e) { cat("  FS total error:", e$message, "\n"); NULL })
 
 # Without singleton removal
@@ -146,17 +146,17 @@ for (i in seq_along(count_dvs)) {
 
   all_models[[paste0("iv_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    IV count error:", e$message, "\n"); NULL })
 
   all_models[[paste0("iv_log1p_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_l, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    IV log1p error:", e$message, "\n"); NULL })
 
   all_models[[paste0("iv_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, "~ 1 | code_muni + yq | escaped_area_km2 ~ vpd_max_q")),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    IV binary error:", e$message, "\n"); NULL })
 
   # Without singleton removal
@@ -195,11 +195,11 @@ for (i in seq_along(count_dvs)) {
     dv <- if (form == "count") count_dvs[i] else binary_dvs[i]
     all_models[[paste0("rf_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ vpd_max_q | code_muni + yq")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("    RF error:", e$message, "\n"); NULL })
     all_models[[paste0("iv_total_", form, "_", label)]] <- tryCatch(
       feols(as.formula(paste(dv, "~ 1 | code_muni + yq | total_fire_area_km2 ~ vpd_max_q")),
-            data = merged_esc, cluster = ~code_muni + yq),
+            data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
       error = function(e) { cat("    IV total error:", e$message, "\n"); NULL })
   }
 }
@@ -237,7 +237,7 @@ for (i in seq_along(count_dvs)) {
     boot_dt <- cf_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
     tryCatch({
       fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
-                    data = boot_dt)
+                    data = boot_dt, fixef.rm = "singletons")
       # na.rm = FALSE pads rows dropped by feols (singletons) with NA
       res_b <- residuals(fs_b, na.rm = FALSE)
       stopifnot(length(res_b) == nrow(boot_dt))
@@ -275,7 +275,7 @@ for (i in seq_along(count_dvs)) {
 
   # Full-sample point estimate
   fs_full <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq,
-                   data = merged_esc)
+                   data = merged_esc, fixef.rm = "singletons")
   res_full <- residuals(fs_full, na.rm = FALSE)
   stopifnot(length(res_full) == nrow(merged_esc))
   merged_esc[, resid_fs_full := res_full]
@@ -326,7 +326,7 @@ for (i in seq_along(count_dvs)) {
 
   all_models[[paste0("hr_count_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_c, hr_fml_rhs)),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    OLS count error:", e$message, "\n"); NULL })
 
   all_models[[paste0("hr_ppml_", label)]] <- tryCatch(
@@ -336,7 +336,7 @@ for (i in seq_along(count_dvs)) {
 
   all_models[[paste0("hr_binary_", label)]] <- tryCatch(
     feols(as.formula(paste(dv_b, hr_fml_rhs)),
-          data = merged_esc, cluster = ~code_muni + yq),
+          data = merged_esc, cluster = ~code_muni + yq, fixef.rm = "singletons"),
     error = function(e) { cat("    OLS binary error:", e$message, "\n"); NULL })
 
   # Without singleton removal
@@ -490,8 +490,8 @@ if (length(fam_missing) > 0) {
       boot_key <- data.table(code_muni = sample(rw_munis, replace = TRUE))
       boot_key[, boot_id := .I]
       boot_dt <- rw_base[boot_key, on = "code_muni", allow.cartesian = TRUE]
-      ct_rf <- coeftable(feols(fam_fml_rf_b, data = boot_dt, cluster = ~boot_id))
-      ct_iv <- coeftable(feols(fam_fml_iv_b, data = boot_dt, cluster = ~boot_id))
+      ct_rf <- coeftable(feols(fam_fml_rf_b, data = boot_dt, cluster = ~boot_id, fixef.rm = "singletons"))
+      ct_iv <- coeftable(feols(fam_fml_iv_b, data = boot_dt, cluster = ~boot_id, fixef.rm = "singletons"))
       if (nrow(ct_rf) != length(fam_dvs) || nrow(ct_iv) != length(fam_dvs)) stop("family fit returned too few outcomes")
       for (k in seq_len(nrow(fam_key))) {
         ct <- if (fam_key$estimator[k] == "rf") ct_rf else ct_iv
@@ -720,7 +720,7 @@ for (i in seq_along(count_dvs)) {
       boot_key <- data.table(state_code = draw_states, boot_id = seq_along(draw_states))
       boot_dt <- d2_base[boot_key, on = "state_code", allow.cartesian = TRUE]
 
-      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt)
+      fs_b <- feols(escaped_area_km2 ~ vpd_max_q | code_muni + yq, data = boot_dt, fixef.rm = "singletons")
       res_b <- residuals(fs_b, na.rm = FALSE)
       stopifnot(length(res_b) == nrow(boot_dt))
       boot_dt[, resid_fs := res_b]
