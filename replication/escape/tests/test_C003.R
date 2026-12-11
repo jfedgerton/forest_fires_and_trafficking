@@ -37,15 +37,28 @@ check(any(grepl("Valid bootstrap replications", tl)) && any(grepl("500 / 500", t
       "(1) CF table reports valid / requested replications")
 
 # (2) Outcome nonzero in only one municipality: ~37% of draws omit it -> fepois
-#     fails -> below 95% valid -> stop(), with failures logged
+#     fails -> below 95% valid -> stop(), with failures logged. Evaluated on the
+#     CF block (PART D) directly: in a full run the Romano-Wolf bootstrap
+#     (PART C2, C-120) now stops first on the same data (2b).
 sd <- make_synth()
 keep <- min(sd$panel$code_muni_7)
 sd$panel[code_muni_7 != keep, `:=`(tf_count = 0L, tf_log1p = 0, tf_binary = 0L)]
 base <- new_base("c003b"); write_synth(base, sd)
+r0 <- run_master(base, "none", save = c("merged_esc", "count_dvs"))
+env2 <- new.env()
+env2$merged_esc <- copy(r0$objs$merged_esc); env2$count_dvs <- r0$objs$count_dvs
+env2$all_models <- list(); env2$N_BOOT <- 60L; env2$OUT_DIR <- new_base("c003b_out")
+if (exists("prep_01_env")) prep_01_env(env2)
+set.seed(123)
+out2 <- character(0)
+res2 <- tryCatch({ out2 <- capture.output(eval_block(file.path(ESC_DIR, "01_analysis.R"), "^# PART D: CONTROL FUNCTION", "^# PART E: HORSE RACE", env2)); "no error" },
+                 error = function(e) conditionMessage(e))
+check(grepl("valid bootstrap draws", res2, ignore.case = TRUE), sprintf("(2) < 95%% valid CF draws -> stop() (got '%s')", substr(res2, 1, 80)))
+check(any(grepl("Bootstrap failure", out2, fixed = TRUE)) || exists("boot_fail_msgs", envir = env2) && length(env2$boot_fail_msgs) > 0,
+      "(2) failure messages recorded")
 r <- run_master(base, "analysis")
-check(r$status != 0 && any(grepl("valid bootstrap draws", r$out, ignore.case = TRUE)),
-      "(2) < 95% valid draws -> stop()")
-check(any(grepl("Bootstrap failure", r$out, fixed = TRUE)), "(2) failure messages logged")
+check(r$status != 0 && any(grepl("Romano-Wolf bootstrap: only .* valid draws", r$out)),
+      "(2b) full analysis run on the same data stops at the Romano-Wolf bootstrap (< 95% valid)")
 
 # (3) LOO summary guard (evaluated from 02_robustness.R on hand-built inputs)
 f02 <- file.path(ESC_DIR, "02_robustness.R")
