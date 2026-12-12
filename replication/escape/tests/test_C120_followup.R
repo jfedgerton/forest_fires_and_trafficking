@@ -98,11 +98,12 @@ if (!is.null(me)) {
   se_h <- sqrt(sum(sg^2) / sum(xr^2)^2 * G / (G - 1) * (n - 1) / (n - K))
   p_h <- 2 * pt(-abs(bh / se_h), df = G - 1)
   row_tf <- grep("^Reduced form \\(VPD\\) & TF & count", tl, value = TRUE)
-  # columns: est & dv & form & coef & se & p & RW p & N
+  # RT-01 layout: est & dv & form & coef & se(2way) & p(2way) & Holm p & RW p (muni) & N
   cells <- if (length(row_tf) == 1) trimws(strsplit(sub("\\\\\\\\$", "", row_tf), "&", fixed = TRUE)[[1]]) else character(0)
   p_tex <- suppressWarnings(as.numeric(cells[6]))
-  check(length(cells) == 8 && isTRUE(abs(p_tex - p_h) < 1e-3) && cells[7] == "--",
-        sprintf("(a) 4B row RF/TF/count: p %s matches hand muni-clustered p %.5f; RW column '--' (%s)", cells[6], p_h, cells[7]))
+  p_tw <- unname(pvalue(feols(tf_count ~ vpd_max_q | code_muni + yq, me, cluster = ~code_muni + yq), cluster = ~code_muni + yq)[1])
+  check(length(cells) == 9 && isTRUE(abs(p_tex - p_tw) < 1e-3) && cells[8] == "--",
+        sprintf("(a) 4B row RF/TF/count: p %s matches two-way p %.5f; RW column '--' (%s)", cells[6], p_tw, cells[8]))
 } else check(FALSE, "(a) merged panel available for the hand p-value")
 
 # (a2) RW files absent: 04 Table 4B falls back to all_models
@@ -123,8 +124,8 @@ tl2 <- if (file.exists(file.path(env4$tab_dir, "tab_primary_family_rw.tex"))) re
 row2 <- grep("^Reduced form \\(VPD\\) & TF & count", tl2, value = TRUE)
 c2 <- if (length(row2) == 1) trimws(strsplit(sub("\\\\\\\\$", "", row2), "&", fixed = TRUE)[[1]]) else character(0)
 check(res4 == "ok" && any(grepl("RW not available (see log)", tl2, fixed = TRUE)) &&
-        length(grep("^(Reduced form|IV \\(total)", tl2)) == 8 && length(c2) == 8 &&
-        isTRUE(abs(as.numeric(c2[6]) - p_h) < 1e-3) && c2[7] == "--",
+        length(grep("^(Reduced form|IV \\(total)", tl2)) == 8 && length(c2) == 9 &&
+        isTRUE(abs(as.numeric(c2[6]) - p_tw) < 1e-3) && c2[8] == "--",
       sprintf("(a2) RW files absent: 04 renders 4B from all_models with 'RW not available' (%s)", res4))
 
 # ---------------------------------------------------------------------------

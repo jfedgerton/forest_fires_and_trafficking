@@ -76,6 +76,16 @@ if (!is.null(r)) {
         sprintf("(f) 04 writes tab_primary_family_rw.tex with RW p and B (got '%s')", res4))
   check(any(grepl("ignores quarter-level", tl)) && any(grepl("4 distinct nulls", tl)) && any(grepl("municipality only", tl)),
         "(f) Table 4B note: muni-clustered RW ignores quarter dependence; 8 hypotheses = 4 distinct nulls")
+  # RT-01 (user 2026-12-12): headline = two-way clustered p with Holm over the 8
+  m_rf <- r$env$all_models[["rf_count_tf"]]
+  p_tw_hand <- unname(pvalue(m_rf, cluster = ~code_muni + yq)[1])
+  check(all(c("se_twoway", "p_twoway", "p_holm_twoway") %in% names(rw)) &&
+          isTRUE(abs(rw[estimator == "rf" & form == "count" & dv == "tf", p_twoway] - p_tw_hand) < 1e-10) &&
+          isTRUE(all(abs(rw$p_holm_twoway - p.adjust(rw$p_twoway, "holm")) < 1e-12)),
+        "(RT-01) csv: two-way p matches fixest two-way pvalue; Holm column = p.adjust(p_twoway, 'holm')")
+  check(any(grepl("Holm", tl)) && any(grepl(sprintf("%.4f", rw$p_holm_twoway[1]), tl, fixed = TRUE)) &&
+          any(grepl("Two-way clustered (headline)", tl, fixed = TRUE)),
+        "(RT-01) Table 4B shows two-way headline with Holm p")
   r2 <- run_c2(199L)
   check(identical(fread(file.path(r2$env$OUT_DIR, "rw_primary_family.csv"))$p_rw, rw$p_rw), "(e) seed 123: identical p on rerun")
 }
@@ -126,11 +136,11 @@ if (!is.null(rn)) {
 # The sd(t*) check must fire when the draws are studentised two-way (old code);
 # since the C-120 follow-up it is non-fatal: recorded in the status file, no stop
 lines01 <- readLines(f01)
-if (!any(grepl("cluster = ~boot_id)", lines01, fixed = TRUE))) {
+if (!any(grepl("cluster = ~boot_id,", lines01, fixed = TRUE))) {
   check(FALSE, "(h) 01 bootstrap uses cluster = ~boot_id (muni only)")
 } else {
   f01_bad <- file.path(new_base("c120bad"), "01_bad.R")
-  writeLines(gsub("cluster = ~boot_id)", "cluster = ~boot_id + yq)", lines01, fixed = TRUE), f01_bad)
+  writeLines(gsub("cluster = ~boot_id,", "cluster = ~boot_id + yq,", lines01, fixed = TRUE), f01_bad)
   rb <- tryCatch(run_c2_on(dn, 199L, f01_bad), error = function(e) conditionMessage(e))
   sb <- if (is.list(rb)) fread(file.path(rb$env$OUT_DIR, "rw_primary_family_status.csv"))$status[1] else rb
   check(is.list(rb) && grepl("^failed: .*sd\\(t\\*\\)", sb) && any(grepl("WARNING", rb$out)),

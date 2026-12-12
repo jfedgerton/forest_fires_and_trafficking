@@ -470,6 +470,16 @@ if (length(fam_missing) > 0) {
   fam_se   <- sapply(fam_key$model, function(nm) unname(se(all_models[[nm]], cluster = ~code_muni)[1]))
   fam_p    <- sapply(fam_key$model, function(nm) unname(pvalue(all_models[[nm]], cluster = ~code_muni)[1]))
   fam_t    <- fam_coef / fam_se
+  # Headline inference (RT-01, user 2026-12-12): two-way clustered (municipality
+  # + year-quarter, the vcov the family models were fitted with) p-values with a
+  # Holm adjustment over the 8 hypotheses. The muni-only RW p above/below stays
+  # as an appendix column. Holm over 8 is conservative: the 8 are 4 distinct nulls.
+  fam_se_tw <- sapply(fam_key$model, function(nm) unname(se(all_models[[nm]], cluster = ~code_muni + yq)[1]))
+  fam_p_tw  <- sapply(fam_key$model, function(nm) unname(pvalue(all_models[[nm]], cluster = ~code_muni + yq)[1]))
+  stopifnot("two-way p missing for a family model" = all(is.finite(fam_p_tw)),
+            "two-way SE missing for a family model" = all(is.finite(fam_se_tw) & fam_se_tw > 0))
+  fam_p_holm_tw <- stats::p.adjust(fam_p_tw, method = "holm")
+  stopifnot("Holm p below unadjusted two-way p" = all(fam_p_holm_tw >= fam_p_tw - 1e-12))
 
   rw_cols <- unique(c("code_muni", "yq", "vpd_max_q", "total_fire_area_km2", fam_dvs))
   rw_base <- merged_esc[, ..rw_cols]
@@ -557,7 +567,8 @@ if (length(fam_missing) > 0) {
   }
   rw_tab <- data.table(family = "provisional primary family (revisit after D3)",
                        estimator = fam_key$estimator, form = fam_key$form, dv = fam_key$dv,
-                       coef = fam_coef, se = fam_se, t = fam_t, p_unadj = fam_p, p_rw = p_rw,
+                       coef = fam_coef, se_twoway = fam_se_tw, p_twoway = fam_p_tw, p_holm_twoway = fam_p_holm_tw,
+                       se = fam_se, t = fam_t, p_unadj = fam_p, p_rw = p_rw,
                        n_obs = sapply(fam_key$model, function(nm) nobs(all_models[[nm]])),
                        B = as.integer(N_RW), n_valid = as.integer(n_rw_valid), seed = 123L,
                        cluster = "code_muni", sd_tstar = unname(sd_tstar))

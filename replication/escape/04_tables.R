@@ -217,6 +217,7 @@ if (file.exists(rw_file)) {
 } else {
   # Fall back to the family models saved in all_models (muni-clustered SE / p)
   rw_tab <- data.table(estimator = character(), form = character(), dv = character(), coef = numeric(),
+                       se_twoway = numeric(), p_twoway = numeric(),
                        se = numeric(), p_unadj = numeric(), p_rw = numeric(), n_obs = integer(), B = integer(), n_valid = integer())
   fam_dv <- sub("^rf_count_", "", grep("^rf_count_", names(all_models), value = TRUE))
   for (est in c("rf", "iv_total")) {
@@ -227,31 +228,42 @@ if (file.exists(rw_file)) {
         # Needs merged_esc (master.R loads it before any stage); NA if unavailable
         se_m <- tryCatch(unname(se(m, cluster = ~code_muni)[1]), error = function(e) { cat("  4B fallback SE error:", conditionMessage(e), "\n"); NA_real_ })
         p_m <- tryCatch(unname(pvalue(m, cluster = ~code_muni)[1]), error = function(e) NA_real_)
+        se_tw <- tryCatch(unname(se(m, cluster = ~code_muni + yq)[1]), error = function(e) NA_real_)
+        p_tw <- tryCatch(unname(pvalue(m, cluster = ~code_muni + yq)[1]), error = function(e) NA_real_)
         rw_tab <- rbind(rw_tab, data.table(estimator = est, form = form, dv = dv, coef = unname(coef(m)[1]),
+                                           se_twoway = se_tw, p_twoway = p_tw,
                                            se = se_m, p_unadj = p_m,
                                            p_rw = NA_real_, n_obs = nobs(m), B = NA_integer_, n_valid = NA_integer_))
       }
     }
   }
+  rw_tab[, p_holm_twoway := stats::p.adjust(p_twoway, method = "holm")]
+}
+# Headline (RT-01): two-way p with Holm over the family; must be present
+if (!all(c("se_twoway", "p_twoway", "p_holm_twoway") %in% names(rw_tab))) {
+  stop("rw_primary_family.csv lacks the two-way columns (se_twoway, p_twoway, p_holm_twoway): rerun 01_analysis.R")
 }
 if (!rw_ok) {
   rw_tab[, p_rw := NA_real_]
-  cat(sprintf("  WARNING: Romano-Wolf p not available (%s); Table 4B shows unadjusted muni-clustered p only\n", rw_status))
+  cat(sprintf("  WARNING: Romano-Wolf p not available (%s); Table 4B shows the two-way headline (p, Holm p) without the RW comparison column\n", rw_status))
 }
 tex_lines <- c(
   "\\begin{table}[htbp]",
   "\\centering",
   "\\begin{threeparttable}",
-  "\\caption{Provisional Primary Family: Reduced Form and Total-Fire IV, Romano--Wolf Adjusted $p$-values}",
+  "\\caption{Provisional Primary Family: Reduced Form and Total-Fire IV, Two-Way Clustered and Multiplicity-Adjusted $p$-values}",
   "\\label{tab:primary_family_rw}",
-  "\\begin{tabular}{lllccccc}",
+  "\\begin{tabular}{lllcccccc}",
   "\\toprule",
-  "Estimator & Outcome & Form & Coef. & SE & $p$ & Romano--Wolf $p$ & N \\\\",
+  " & & & & \\multicolumn{3}{c}{Two-way clustered (headline)} & \\multicolumn{1}{c}{Municipality} & \\\\",
+  "\\cmidrule(lr){5-7}\\cmidrule(lr){8-8}",
+  "Estimator & Outcome & Form & Coef. & SE & $p$ & Holm $p$ & Romano--Wolf $p$ & N \\\\",
   "\\midrule")
 for (r in seq_len(nrow(rw_tab))) {
-  tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %.4f & %.4f & %.4f & %s & %s \\\\",
+  tex_lines <- c(tex_lines, sprintf("%s & %s & %s & %.4f & %.4f & %.4f & %.4f & %s & %s \\\\",
     if (rw_tab$estimator[r] == "rf") "Reduced form (VPD)" else "IV (total fire area)",
-    toupper(rw_tab$dv[r]), rw_tab$form[r], rw_tab$coef[r], rw_tab$se[r], rw_tab$p_unadj[r],
+    toupper(rw_tab$dv[r]), rw_tab$form[r], rw_tab$coef[r], rw_tab$se_twoway[r], rw_tab$p_twoway[r],
+    rw_tab$p_holm_twoway[r],
     if (is.na(rw_tab$p_rw[r])) "--" else sprintf("%.4f", rw_tab$p_rw[r]),
     format(rw_tab$n_obs[r], big.mark = ",")))
 }
@@ -261,11 +273,11 @@ tex_lines <- c(tex_lines,
   "\\begin{tablenotes}[flushleft]",
   "\\small",
   "\\item \\textit{Notes:} Provisional primary family (8 hypotheses), to be revisited after diagnostic D3.",
-  "SEs and unadjusted $p$: clustered by municipality only, matching the bootstrap studentisation.",
-  if (rw_ok) sprintf("Romano--Wolf step-down $p$: municipality-cluster pairs bootstrap-$t$, B = %d (%d valid), seed 123.",
+  "Headline: SEs and $p$ two-way clustered by municipality and year-quarter; Holm $p$ adjusts these over the 8 hypotheses.",
+  if (rw_ok) sprintf("Romano--Wolf step-down $p$ (comparison): municipality-cluster pairs bootstrap-$t$, B = %d (%d valid), seed 123, studentised with SEs clustered by municipality only.",
                     rw_tab$B[1], rw_tab$n_valid[1]) else
-    "Romano--Wolf $p$: RW not available (see log); unadjusted $p$ only.",
-  "Romano--Wolf inference is municipality-clustered and ignores quarter-level (cross-sectional) dependence.",
+    "Romano--Wolf $p$ (comparison): RW not available (see log).",
+  "Romano--Wolf inference is municipality-clustered and ignores quarter-level (cross-sectional) dependence, so it is not the headline.",
   "With one instrument, the total-fire IV coefficient is the reduced form divided by the first stage, so its null",
   "equals the reduced-form null: the 8 hypotheses are 4 distinct nulls.",
   "Municipality and year-quarter fixed effects.",
