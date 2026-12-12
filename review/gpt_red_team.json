@@ -1,0 +1,227 @@
+{
+  "verdict": "FAIL",
+  "summary": "The most damaging problem is that VPD identifies a weather-induced outcome response, without establishing that escaped fire is its only channel.\nThe contained-fire IV placebo reuses that same reduced form and cannot independently validate the mechanism.\nEscape classification also conflates registry intersections with physical fire escape; the stress tests do not address those systematic errors.\nThis is a code-only review: data were unavailable, no models were run, and effect sizes or actual bias could not be verified.",
+  "findings": [
+    {
+      "id": "G-101",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:79-92,132-145,211-217",
+      "issue": "The escaped-fire IV requires a stronger exclusion restriction than the project's general fire IV: VPD must affect outcomes only through escaped area, excluding contained fires, uncovered fires, agricultural conditions and detection. The scripts estimate VPD first stages for multiple fire categories but do not establish this escape-specific restriction. Adding a first-stage residual does not repair an invalid instrument. Whether alternative channels actually bias the estimates is unverified.",
+      "evidence": "01_analysis.R:79-92 separately regresses escaped, contained and total area on the same VPD instrument; :132-145 instruments only escaped area. notes/WORKLOG_2026-09-16.md:97-102 discusses exclusion for fire generally. MANIFEST.md:102-108 explicitly points to subsequent exclusion-restriction-failure findings; those historical results were not independently checked here.",
+      "label": "Verified",
+      "smallest_fix": "State the escape-specific exclusion restriction and limit causal interpretation until its defense reconciles the documented exclusion concerns."
+    },
+    {
+      "id": "G-102",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/02_robustness.R:63-94",
+      "issue": "The contained-fire IV is not an independent placebo. With the same observations, outcome, instrument and fixed effects, both just-identified IVs share the reduced-form numerator: beta_escape = RF/FS_escape and beta_contained = RF/FS_contained. A contained-fire coefficient can therefore reflect escaped-fire effects through their shared instrument. Different significance levels do not establish mechanism specificity.",
+      "evidence": "02_robustness.R:87-93 substitutes contained_area_km2 for escaped_area_km2 while retaining the VPD instrument and FE from 01_analysis.R:133-144. No independent placebo exposure or outcome is introduced. The algebra applies conditional on identical estimation samples; actual sample equality could not be checked.",
+      "label": "Verified",
+      "smallest_fix": "Remove the placebo interpretation and describe these as alternative normalizations of the VPD-induced outcome response."
+    },
+    {
+      "id": "G-103",
+      "severity": "Major",
+      "type": "design",
+      "location": "code/escape_classification/03_classify_fires.py:288-312",
+      "issue": "Multiple CAR intersections are treated as physical escape without establishing distinct, historically valid properties or a fire's origin and propagation. The classifier counts intersecting geometry rows, including boundary contacts, with no minimum overlap. Overlapping or duplicate self-declared claims could label a burn 'escaped' without crossing a genuine property boundary. Actual overlap prevalence and its relationship to outcomes remain unknown.",
+      "evidence": "03_classify_fires.py:292-304 uses predicate='intersects' and counts nonmissing index_right rows; :310-312 assigns escaped whenever that count exceeds one. load_car_for_states at :429-466 concatenates geometries without resolving property overlaps. CAR's self-declared character is supplied in the task brief; its empirical consequences were not checked.",
+      "label": "Verified",
+      "smallest_fix": "Describe the observed construct as burns intersecting multiple CAR records; reserve physical or accidental escape claims for validated classifications."
+    },
+    {
+      "id": "G-104",
+      "severity": "Major",
+      "type": "design",
+      "location": "code/escape_classification/03_classify_fires.py:22-26,558-628; replication/escape/master.R:68",
+      "issue": "A current CAR snapshot classifies historical burns, including 2012–2013. Later registration, subdivision or boundary revision can retrospectively change historical escape status. The code cannot distinguish historical coverage growth from actual changes in escape. Municipality FE do not undo time-specific misclassification caused by applying later boundaries to earlier land configurations.",
+      "evidence": "03_classify_fires.py:25-26 explicitly says boundaries are a single current snapshot and most reliable post-2014; :558-628 caches and reuses state CAR geometries across months. master.R:68 includes all years from 2012.",
+      "label": "Verified",
+      "smallest_fix": "Disclose that exposure is defined against current registry geometry and avoid interpreting it as observed historical property crossing."
+    },
+    {
+      "id": "G-105",
+      "severity": "Major",
+      "type": "design",
+      "location": "code/escape_classification/03_classify_fires.py:65-70,155-177,291-312",
+      "issue": "The fire-event definition discards burn dates and joins spatially connected burned pixels within each month. Separate ignitions on different days can become one multi-property scar; a single fire spanning months remains split. At approximately 463 m resolution, one pixel can intersect several small properties. Thus 'escaped' can reflect pixel size, property fragmentation and monthly aggregation rather than propagation.",
+      "evidence": "03_classify_fires.py:167 replaces BurnDate values with a binary mask; :175-177 labels eight-connected components. :67 gives 463.31271653 m cells. :23-24 acknowledges no cross-month clustering. :291-312 classifies the resulting geometry solely by CAR intersections.",
+      "label": "Verified",
+      "smallest_fix": "Restrict the construct claim to monthly connected burn footprints and disclose that quarterly summation does not reconstruct individual fires."
+    },
+    {
+      "id": "G-106",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/master.R:64-84; replication/escape/01_analysis.R:132-145",
+      "issue": "Observed rescues and benefit records do not separate forced-labour incidence from inspection, detection and administrative recording. A fire-associated increase in detection could produce the estimated outcome response without increased victimization. TF and UE also refer to different locations, so the same municipality-level exposure does not establish a common local mechanism.",
+      "evidence": "notes/PIPELINE_README.md:4-6 defines TF as rescues and UE as seguro-desemprego victims. notes/WORKLOG_2026-09-16.md:45-46 distinguishes rescue location from residence; :199-202 identifies inspection selection. The escape models at 01_analysis.R:132-145 contain only municipality and year-quarter FE besides the instrumented exposure.",
+      "label": "Verified",
+      "smallest_fix": "Interpret coefficients as effects or associations on recorded outcomes, explicitly separating that estimand from underlying forced-labour incidence and distinguishing TF location from UE residence."
+    },
+    {
+      "id": "G-107",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/master.R:65-80",
+      "issue": "Every unmatched or missing escape measurement becomes zero, without checking whether the municipality-quarter was fully observed. This equates no detected fire with missing downloads, processing failures, unmatched identifiers or absent temporal coverage. The upstream failure log is not used by the analysis, and partially observed quarters can remain understated.",
+      "evidence": "master.R:65-80 left-merges and zero-fills all listed fire variables. 03_classify_fires.py:585-598 logs failures and skips months without scars; :636-637 records partial failures. 04_aggregate_to_panel.py:73-80 sums failure flags but does not require three observed months. master.R contains no failure or completeness restriction.",
+      "label": "Verified",
+      "smallest_fix": "Require documented observation completeness before assigning structural zeros; retain unknown exposure status otherwise. Actual affected counts require the unavailable data."
+    },
+    {
+      "id": "G-108",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:30-46,133-144; replication/escape/02_robustness.R:181-209",
+      "issue": "Municipality and national year-quarter FE leave municipality-specific seasonality and regional time shocks uncontrolled. The seasonality check changes exposure slopes by quarter; it does not absorb those omitted seasonal patterns and does not repeat the IV specification. It therefore cannot demonstrate that the causal result survives the regional-seasonality concern.",
+      "evidence": "01_analysis.R:133-144 uses code_muni + yq only. 02_robustness.R:191-209 creates quarter-specific escaped-area interactions and estimates OLS with the same FE. notes/WORKLOG_2026-09-16.md:204-208 already identifies coarse national time effects as an unresolved concern.",
+      "label": "Verified",
+      "smallest_fix": "Describe the check as seasonal slope heterogeneity, and leave robustness to regional time shocks explicitly unresolved."
+    },
+    {
+      "id": "G-109",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:184-198,224-237",
+      "issue": "The CF-Poisson's reported bootstrap uncertainty resamples municipalities only, although the model uses two-way clustering. It does not reproduce the year-quarter sampling dimension or neighboring municipalities' shared shocks across quarters. Using a two-way cluster argument inside each fit does not change the bootstrap distribution of point estimates whose SD supplies the reported SE.",
+      "evidence": "01_analysis.R:188-191 samples municipality histories; :197-198 fits each bootstrap model with two-way clustering; :226-234 calculates SEs from the SD of bootstrap coefficients and uses normal-reference p-values. No time-cluster resampling occurs.",
+      "label": "Verified",
+      "smallest_fix": "Disclose the municipality-only dependence assumption of these bootstrap SEs and do not present them as implementing the stated two-way uncertainty."
+    },
+    {
+      "id": "G-110",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/03_stress_test.R:31-90,156-175,237-264",
+      "issue": "The stress tests perturb naive OLS/PPML models, not the IV or control-function estimates supporting identification. Separate additive treatment and outcome perturbations do not encode registry overlap, historical coverage, spatially correlated classification error, or weather-dependent detection. Clamping noisy binary outcomes creates fractional responses rather than misclassified binary records. Survival of these tests cannot establish robustness of the causal mechanism.",
+      "evidence": "03_stress_test.R:36-37,55-56,74-75 contains only naive exposure regressions. :90,160,171 calls measurement_error separately; :162 and :173 floor/clamp outcomes. :238 defines tipping by significance. The reviewed script contains no joint confounding perturbation or IV/CF stress estimator.",
+      "label": "Verified",
+      "smallest_fix": "Limit claims to the implemented additive perturbations of naive models; do not describe their tipping points as causal or classification-error robustness."
+    },
+    {
+      "id": "G-111",
+      "severity": "Major",
+      "type": "design",
+      "location": "replication/escape/02_robustness.R:239-267,273-298",
+      "issue": "The reported Anderson–Rubin confidence sets are restricted to a finite grid centered on the IV estimate. Accepted endpoints are printed as finite bounds without testing whether acceptance extends beyond the grid. Taking only min/max also hides disconnected sets. Consequently an unbounded or disconnected weak-IV confidence set can be reported as an ordinary finite interval.",
+      "evidence": "02_robustness.R:240 and :274 use 200 points within beta_hat ± 5*abs(beta_hat), with fixed fallback grids at :241 and :275. :259-265 and :292-298 save the minimum and maximum accepted grid points without endpoint expansion or connected-component checks.",
+      "label": "Verified",
+      "smallest_fix": "Report accepted grid regions as grid-limited results, flag accepted endpoints, and avoid claiming finite confidence bounds without establishing them."
+    },
+    {
+      "id": "G-112",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:193-217,232-234",
+      "issue": "The CF-Poisson adds a linear first-stage residual to an exponential conditional mean without stating the distributional and conditional-mean assumptions that make one residual sufficient for this nonnegative, zero-heavy exposure. The residual coefficient is labeled an endogeneity test, although misspecified first-stage or outcome functions could also make it nonzero. Whether these assumptions fail is unknown.",
+      "evidence": "01_analysis.R:193-198 and :211-217 use an additive linear exposure first stage and a single linear residual term in Poisson; :232 labels its coefficient 'endogeneity test'. No corresponding functional-form justification appears in the reviewed scripts.",
+      "label": "Hypothesis",
+      "smallest_fix": "State the control-function assumptions and qualify the residual test as conditional on those assumptions."
+    },
+    {
+      "id": "G-113",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/02_robustness.R:146-173",
+      "issue": "The spatial check treats every other municipality in a state equally, including distant municipalities, while excluding adjacent municipalities across state borders. It adds contemporaneous neighboring exposure as an exogenous control without defending that assumption. This does not establish absence of local spillovers or spatial dependence and can alter the estimand if regional fire is part of the treatment pathway.",
+      "evidence": "02_robustness.R:147-151 computes a state-quarter leave-one-out mean; :171 includes it as an uninstrumented control in the IV model. :177-178 explicitly acknowledges that geographic adjacency weights are not implemented.",
+      "label": "Verified",
+      "smallest_fix": "Describe the check narrowly as adjustment for contemporaneous state-average exposure and leave geographic interference and control exogeneity unresolved."
+    },
+    {
+      "id": "G-114",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/master.R:94-96; replication/escape/01_analysis.R:20-63,124-156; replication/escape/02_robustness.R:365-379",
+      "issue": "The pipeline searches across two outcome families, multiple outcome scales, estimators, sample-removal options and robustness restrictions without identifying a primary test or controlling the resulting interpretation of significance. Count, binary and log outcomes are correlated transformations, not independent replications. No permutation test appears in the four reviewed scripts.",
+      "evidence": "master.R:94-96 defines six outcomes; 01_analysis.R:20-63 and :124-156 loop across scales and specifications. 02_robustness.R:370 emphasizes whether all leave-one-state estimates clear .05. A case-insensitive rg search for 'permut|qap|adjust|multip' in the four scoped R files found no permutation implementation or multiplicity adjustment.",
+      "label": "Verified",
+      "smallest_fix": "Identify the primary estimand and test, disclose the full specification family, and treat unadjusted secondary significance as exploratory. Dependence-respecting permutation tests remain unimplemented."
+    },
+    {
+      "id": "G-115",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:133-144,260-272; code/escape_classification/03_classify_fires.py:338-395",
+      "issue": "The models do not isolate crossing a boundary from simply having more or larger fires. The treatment sums all area of scars classified as escaped, including portions within a single property, and municipality aggregation disconnects the crossing location from recorded victims. The horse race adds contained area but remains observational and omits uncovered fire; it is not an identified contrast between otherwise comparable escaped and contained burns.",
+      "evidence": "03_classify_fires.py:342-345 carries the whole scar classification into each municipality intersection; :384-386 sums all intersection area from escaped scars. 01_analysis.R:133-144 instruments escaped area alone; :260-272 estimates escaped and contained area jointly without IV or uncovered area.",
+      "label": "Verified",
+      "smallest_fix": "Define the estimand as exposure to area belonging to multi-CAR scars; avoid presenting the coefficient as the effect of boundary crossing itself."
+    },
+    {
+      "id": "G-116",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/02_robustness.R:104-115",
+      "issue": "Arbitrary-decisions inventory — coverage restriction: thresholds are 50% and 25%; coverage is the unweighted mean of quarterly uncovered-area ratios over positive-fire quarters across the entire analysis period. This is not the pooled fraction of burned area uncovered. Selection uses realized fires, including future quarters, and retains no-fire municipalities as having no coverage problem. The retained population therefore changes with fire history as well as registry coverage. No substantive threshold justification is given.",
+      "evidence": "02_robustness.R:105-107 computes mean(uncovered_area_km2 / total_fire_area_km2); :110 chooses c(0.50, 0.25); :112-114 retains municipalities absent from positive-fire records.",
+      "label": "Verified",
+      "smallest_fix": "Correct the description of the coverage statistic and disclose the selected target population. Unimplemented suggestion: assess a prespecified coverage-threshold grid from 0 to 1 and distinguish quarterly-average from pooled coverage."
+    },
+    {
+      "id": "G-117",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/master.R:68,83-84; code/escape_classification/03_classify_fires.py:25-26,701-702",
+      "issue": "Arbitrary-decisions inventory — sample window and missingness: the lower cutoff is 2012, without an explanation in the scoped R scripts; classification defaults end in 2024 but the master applies no matching upper cutoff. Both outcome binaries must be observed even when estimating only one outcome family. This silently defines a joint-observability population and can discard usable TF observations because UE is missing, or vice versa.",
+      "evidence": "master.R:68 retains year >= 2012 and :84 requires !is.na(tf_binary) & !is.na(ue_binary). 03_classify_fires.py:701-702 defaults to 2012–2024; :25-26 says registry boundaries are most reliable post-2014. No sample-flow comparison is implemented.",
+      "label": "Verified",
+      "smallest_fix": "Explain the 2012 cutoff, explicitly align analysis and exposure coverage windows, and report outcome-specific losses. Unimplemented suggestion: compare 2012 versus 2014 starts and joint versus outcome-specific observed samples."
+    },
+    {
+      "id": "G-118",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "code/escape_classification/03_classify_fires.py:155-177,291-312,579",
+      "issue": "Arbitrary-decisions inventory — scar and crossing rules: minimum size is one pixel; connectivity is eight neighbors; the event window is one month; escape requires more than one intersecting CAR row; minimum positive intersection area is absent. Comments explain implementation consistency, not why these choices measure physical escape. Results could hinge on small parcels, corner contacts and adjacent independent burns; their prevalence is unknown.",
+      "evidence": "03_classify_fires.py:155 defaults min_pixels=1; :176 specifies an all-ones 3×3 connectivity kernel; :296 uses intersects; :312 sets the >1 threshold; :579 explicitly passes min_pixels=1. Monthly processing is specified at :565.",
+      "label": "Verified",
+      "smallest_fix": "Document these as measurement choices. Unimplemented suggestions: compare four/eight connectivity, one/two/four-pixel minima, positive-area intersection thresholds and alternative temporal linkage windows."
+    },
+    {
+      "id": "G-119",
+      "severity": "Moderate",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:30-62,80-91,133-144; replication/escape/02_robustness.R:147-151",
+      "issue": "Arbitrary-decisions inventory — identification and dependence choices: one VPD variant, contemporaneous exposure, municipality plus national year-quarter FE, and municipality/year-quarter clustering are used throughout the main models. No defense establishes that these choices absorb local seasonality or cross-municipality correlation persisting across quarters. The spatial proxy weights municipalities equally within states. Actual remaining dependence and changes in uncertainty cannot be assessed without data.",
+      "evidence": "01_analysis.R:80-91 uses vpd_max_q only; :133-144 uses contemporaneous exposure, code_muni + yq FE and two-way clustering. 02_robustness.R:147-151 weights other state municipalities equally. notes/PIPELINE_README.md:53-55 lists three available VPD definitions, identifying max as preferred without an escape-specific justification here.",
+      "label": "Verified",
+      "smallest_fix": "State the identifying variation and dependence assumptions. Unimplemented suggestions: compare the three documented VPD definitions, prespecified timing windows, regional seasonal/time FE, and dependence structures matched to spatial shocks."
+    },
+    {
+      "id": "G-120",
+      "severity": "Minor",
+      "type": "design",
+      "location": "replication/escape/02_robustness.R:48-56; code/escape_classification/04_aggregate_to_panel.py:90-93",
+      "issue": "Arbitrary-decisions inventory — functional forms and treatment scale: escaped_intensive is log(1 + escaped area) applied to the full sample, including zeros. It combines occurrence and positive exposure changes, so calling it an intensive-margin check is misleading. The +1 shift depends on the chosen km² unit. Raw counts, log1p outcomes and binaries also estimate different quantities; agreement is not a single estimand's robustness.",
+      "evidence": "04_aggregate_to_panel.py:92 defines np.log1p(area_escaped_km2); 02_robustness.R:48-56 labels it intensive margin and estimates it on merged_esc without a positive-exposure restriction. master.R:94-96 defines the three outcome scales.",
+      "label": "Verified",
+      "smallest_fix": "Rename this as a log1p exposure specification and distinguish its estimand. Unimplemented suggestion: examine prespecified area scaling/shift choices and report contrasts on a common substantive exposure scale."
+    },
+    {
+      "id": "G-121",
+      "severity": "Minor",
+      "type": "design",
+      "location": "replication/escape/master.R:27-28; replication/escape/03_stress_test.R:21-22,237-264",
+      "issue": "Arbitrary-decisions inventory — simulation and tipping rules: 500 bootstraps, 100 stress replications, SD values {0, 0.25, 0.5, 1, 2}, and a 50% significance tipping criterion have no calibration to empirical classification or detection error. The same numerical SD grid is used for area, counts and binaries. An absent tipping result is encoded as Inf even though only a finite grid was searched.",
+      "evidence": "master.R:27-28 sets replication counts. 03_stress_test.R:22 defines the grid; :102,182,212 reuses it across variables; :238 sets criterion='significance', probability=0.5; :262 assigns Inf when no tipping row exists.",
+      "label": "Verified",
+      "smallest_fix": "Report 'not found within tested grid' instead of infinity and disclose that error magnitudes are uncalibrated. Unimplemented suggestion: use variable-specific, empirically calibrated error ranges and assess Monte Carlo precision near any reported threshold."
+    },
+    {
+      "id": "G-122",
+      "severity": "Minor",
+      "type": "design",
+      "location": "replication/escape/01_analysis.R:49-63,147-156,275-284; replication/escape/02_robustness.R:307-379",
+      "issue": "Arbitrary-decisions inventory — sample-removal and influence checks: default versus fixef.rm='none' and leave-one-state-out are presented as robustness choices without distinguishing estimation-support changes from identifying-assumption tests. The latter summary emphasizes crossing p=.05 rather than a prespecified material change in effect. Neither check can validate exclusion or measurement.",
+      "evidence": "01_analysis.R:49-63,147-156,275-284 repeats specifications with fixef.rm='none'. 02_robustness.R:311-359 drops each state; :365-379 summarizes coefficient ranges and significance, including 'All significant at .05'.",
+      "label": "Verified",
+      "smallest_fix": "Describe these as estimation-support and state-influence diagnostics. Unimplemented suggestion: report sample differences and prespecify substantively meaningful coefficient changes alongside uncertainty."
+    }
+  ],
+  "positions": []
+}

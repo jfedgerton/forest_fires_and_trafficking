@@ -1,0 +1,87 @@
+{
+  "verdict": "FAIL",
+  "summary": "The spatial-lag calculation contains a provable bug that changes model inputs.\nAdditional risks affect residual alignment, AR bounds, missing exposure, and failure handling.\nPasses 1–2 completed. Pass 3 was limited to deterministic Python arithmetic witnesses: R failed with \"cannot create 'R_TempDir'\". No real-unit traces or R harness files were possible; no files were changed.\nVerdict: trust after fixes.\n\nRow-count ledger (actual counts unavailable):\nStage | N in | N out | Expected\nmaster.R:57–62 key coercion | panel/escape unknown | unchanged | yes\nmaster.R:65–67 left merge | panel unknown | unknown | unverified; should preserve panel N if escape keys unique\nmaster.R:68 year restriction | merged unknown | unknown | unverified; intentional restriction\nmaster.R:77–81 zero fill | unknown | unchanged | yes for rows; exposure validity unverified\nmaster.R:84 joint outcome restriction | unknown | unknown | unverified; requires both binary outcomes for every model\n01_analysis.R model estimation | analysis unknown | unknown per model | unverified; variable-specific missingness and FE removal\n01_analysis.R:188–191 bootstrap join | sampled municipalities | sum of their panel rows, with multiplicity | unverified\n02_robustness.R:105–107 aggregation | positive-fire rows unknown | municipality groups unknown | unverified\n02_robustness.R:115 uncovered exclusions | analysis unknown | unknown per threshold | unverified\n02_robustness.R:147–151 spatial lag | unknown | unchanged | yes for rows; incorrect values, G-001\n02_robustness.R:186–216 seasonal transformations | unknown | unchanged | yes\n02_robustness.R:245–290 AR transformations | analysis unknown | model-specific unknown | unverified\n02_robustness.R:323 state exclusion | analysis unknown | unknown per state | unverified\n03_stress_test.R perturbations | analysis unknown | same rows before estimation | unverified at runtime\n\nMerge audit:\nJoin | Keys | Left unique | Right unique | Relationship | Unmatched left | Unmatched right\nmaster.R:65 | code_muni/year/quarter, coerced to integer | unknown | unknown; upstream groupby produces unique raw keys (04_aggregate_to_panel.py:77–80) | intended one-to-one panel merge, unenforced | unknown | unknown\n01_analysis.R:191 | code_muni | no for longitudinal merged_esc | duplicates intentional in boot_key | intentional many-to-many expansion | expected zero for sampled keys, unverified | expected zero, unverified\n\nModel N audit: Actual analysis N, estimation N, dropped shares, and dropped identities are unavailable for every model. This includes all naive_*, fs_*, iv_*, cf_poisson_*, hr_*, alt_*, placebo_*, excl_uncov*, spatial_lag_*, season_*, AR grid fits, state-exclusion fits, and stress callbacks. The master retains rows based only on tf_binary and ue_binary (master.R:84); count/log outcomes and vpd_max_q can cause additional model-specific deletion. Default PPML can additionally remove all-zero FE groups; fixef.rm='none' disables that removal as well as singleton removal. Only state-exclusion results explicitly store nobs (02_robustness.R:342,357); there is no pipeline-wide sample reconciliation.\n\nTest harness files created: none. Four deterministic Python witnesses passed; these are not R pipeline executions. stressTestR source was inspected through GitHub, but the installed cluster version remains unknown.",
+  "findings": [
+    {
+      "id": "G-001",
+      "severity": "Critical",
+      "type": "mechanical",
+      "location": "replication/escape/02_robustness.R:147–151",
+      "issue": "Confirmed from code: scalar ifelse() truncates the leave-one-out vector to its first element, which data.table recycles across the state-quarter. Municipalities receive the first municipality's spatial lag.",
+      "evidence": "Read with `nl -ba replication/escape/02_robustness.R`. state_n <- .N is scalar, so the test at line 150 has length one. [R documentation](https://stat.ethz.ch/R-manual/R-devel/library/base/html/ifelse.html) specifies that ifelse output has the test's length. Deterministic Python arithmetic witness for exposures [1,3,8]: expected [5.5,4.5,2.0]; scalar result recycled [5.5,5.5,5.5]. R execution was blocked.",
+      "label": "Verified",
+      "smallest_fix": "Use `if (state_n > 1L) (state_sum - escaped_area_km2)/(state_n - 1L) else 0` so the full vector is returned."
+    },
+    {
+      "id": "G-002",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/01_analysis.R:193–202,211–213",
+      "issue": "Suspected: first-stage residuals are assigned positionally to the original data even when fixest removes observations. Missing VPD or removed singleton rows can cause assignment failure; bootstrap failures are swallowed, while the full-sample assignment can stop the pipeline.",
+      "evidence": "`nl -ba replication/escape/01_analysis.R` shows residuals(fs_b) assigned to boot_dt at line 195 and residuals(fs_full) assigned to merged_esc at line 213. master.R:84 checks only binary outcomes. [fixest residual documentation](https://lrberge.github.io/fixest/reference/resid.fixest.html) specifies that the default na.rm=TRUE returns only estimation-sample residuals. Actual removal counts are unavailable.",
+      "label": "Hypothesis",
+      "smallest_fix": "Assign `residuals(model, na.rm = FALSE)` and assert length and row alignment; record the second-stage sample explicitly."
+    },
+    {
+      "id": "G-003",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/02_robustness.R:240–267,274–298",
+      "issue": "Confirmed from code: AR confidence sets are reduced to the minimum and maximum accepted points on a fixed finite grid. Boundary acceptance is reported as a finite confidence limit, and disconnected sets include rejected interior values.",
+      "evidence": "`nl -ba replication/escape/02_robustness.R` shows fixed grids at lines 240 and 274 and min/max reductions at lines 261 and 294. Deterministic Python witness: accepting grid values below -2 or above 4 on [-4,6] reports [-4,6], including rejected zero. Accepting the entire grid also reports finite endpoints without establishing bounds.",
+      "label": "Verified",
+      "smallest_fix": "Retain accepted grid components, flag boundary acceptance as unresolved bounds, and distinguish no accepted grid points from an unbounded set."
+    },
+    {
+      "id": "G-004",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/master.R:65–80",
+      "issue": "Suspected: unmatched or missing escape measurements are indiscriminately converted to zero exposure. Classification failures and key mismatches can therefore become plausible no-fire observations; partial-coverage quarters are also retained without checking the available failure flag.",
+      "evidence": "`nl -ba replication/escape/master.R` shows an unchecked left merge followed by replacement of every NA in escape_vars. Context schema code/escape_classification/04_aggregate_to_panel.py:73–74 retains n_failed_tiles when available, but master.R:72–76 omits it and never checks it. Actual unmatched, failed-tile, and filled-row counts are unavailable.",
+      "label": "Hypothesis",
+      "smallest_fix": "Preserve match and coverage indicators; zero-fill only records established to represent observed no-fire periods, and report unresolved exposure records."
+    },
+    {
+      "id": "G-005",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/master.R:57–69",
+      "issue": "Suspected: the panel merge does not enforce unit-time uniqueness or validate coercion. Duplicate or invalid keys could duplicate observations or create incorrect matches without a dedicated diagnostic.",
+      "evidence": "`nl -ba replication/escape/master.R` shows integer coercion at lines 57–62 and merge at lines 65–67, with no duplicate-key, coercion-NA, or unmatched-key checks. The first merged row count is printed only after the year restriction at lines 68–69, preventing a direct pre/post-join comparison. Actual duplicate counts are unknown.",
+      "label": "Hypothesis",
+      "smallest_fix": "Assert nonmissing valid keys and intended uniqueness on both inputs, compare row counts immediately around the join, and report unmatched keys before filling exposure."
+    },
+    {
+      "id": "G-006",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/02_robustness.R:104–115",
+      "issue": "Suspected intent mismatch: the exclusion uses an equally weighted mean of quarterly uncovered fractions, while the threshold comment describes the fraction of fire area uncovered. These can exclude different municipalities.",
+      "evidence": "`nl -ba replication/escape/02_robustness.R` shows mean(uncovered_area_km2 / total_fire_area_km2) at line 106 and the area-share threshold description at line 109. Deterministic Python witness with quarterly uncovered/total values 1/1 and 0/99: quarterly mean=0.50, overall area share=0.01; the 25% rule excludes under the code and retains under the stated area-share interpretation.",
+      "label": "Hypothesis",
+      "smallest_fix": "Resolve the intended aggregation. If the comment is authoritative, compute sum(uncovered_area_km2)/sum(total_fire_area_km2); otherwise correct the description."
+    },
+    {
+      "id": "G-007",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/03_stress_test.R:237–244,259–264",
+      "issue": "Confirmed against current dependency source: no tipping point is represented by a one-row NA result, so testing nrow(tp)>0 does not detect it. The intended 'none found'/Inf branches are bypassed. NA also fails to distinguish no crossing from insufficient successful simulations.",
+      "evidence": "`nl -ba replication/escape/03_stress_test.R` shows the zero-row checks at lines 244 and 262. GitHub fetch of [stressTestR R/summary.R](https://github.com/jfedgerton/stressTestR/blob/main/R/summary.R#L75-L92), blob SHA 5e23ef0de8d5faab558ddf8789fe68f88d011767, shows a row returned with tipping_value=NA when no scenario qualifies. Python branch witness returned NA rather than Inf for this one-row result. Cluster package version is unverified.",
+      "label": "Verified",
+      "smallest_fix": "Check tipping_value for NA and inspect scenario success counts before classifying the result as no crossing within the tested grid."
+    },
+    {
+      "id": "G-008",
+      "severity": "Moderate",
+      "type": "mechanical",
+      "location": "replication/escape/01_analysis.R:202,221–237; replication/escape/02_robustness.R:330–380; replication/escape/03_stress_test.R:237–239",
+      "issue": "Suspected: failed fits can disappear from robustness conclusions. Bootstrap inference proceeds without a success threshold; failed state-exclusion fits are omitted before 'all significant' is evaluated; tipping-point errors are silently skipped.",
+      "evidence": "`nl -ba` reads show empty bootstrap error handler at 01_analysis.R:202, sd/quantile with na.rm=TRUE at 226–237, state rows appended only for successful fits at 02_robustness.R:336–357, and all(loo_tf$pval_escaped < .05) at 370 without checking state coverage. Deterministic Python witness: three required states, only two stored successful p-values [.01,.02], yields all significant=True. stressTestR defaults min_success=1 in [R/summary.R](https://github.com/jfedgerton/stressTestR/blob/main/R/summary.R#L59-L67); the caller supplies no threshold.",
+      "label": "Hypothesis",
+      "smallest_fix": "Retain an explicit status for every requested fit, report success denominators, require adequate successful bootstrap/stress replications, and withhold complete-coverage claims when state fits fail."
+    }
+  ],
+  "positions": []
+}

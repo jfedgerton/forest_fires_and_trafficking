@@ -1,0 +1,229 @@
+{
+  "verdict": "FAIL",
+  "summary": "Change from round 2: G-007 raised from Minor to Moderate because the missing tipping result propagates into the paper table. No positions or other severities changed. All 37 eligible rows receive exactly one position; C-016 remains excluded as ruled out. No new findings. Real-data incidence and bias remain unverified.",
+  "findings": [],
+  "positions": [
+    {
+      "finding_id": "G-001",
+      "position": "KEEP",
+      "reason": "Critical, scoped to spatial-lag models; no change. Verified scalar-test recycling replaces municipality-specific values with the first value in each state-quarter.",
+      "evidence": "replication/escape/02_robustness.R:147-151 uses scalar state_n > 1 in ifelse; :159-172 consumes the result. review/findings.md:13 records synthetic output 25,25,25 instead of 25,20,15."
+    },
+    {
+      "finding_id": "C-001",
+      "position": "KEEP",
+      "reason": "Conditional Critical; no change. Verified missing coverage and unmatched observations can become observed zeros. Actual affected observations remain Hypothesis; partial failures can also understate positive exposure.",
+      "evidence": "replication/escape/master.R:65-80 merges and zero-fills without coverage validation. code/escape_classification/03_classify_fires.py:585-598 skips failed processing; 04_aggregate_to_panel.py:73-74 preserves failure counts that master does not inspect."
+    },
+    {
+      "finding_id": "C-002",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified residual-assignment incompatibility, but the corresponding full-sample failure stops execution loudly. Claude's bootstrap witness does not justify claiming every draw fails.",
+      "evidence": "replication/escape/01_analysis.R:193-202 suppresses bootstrap assignment errors; :211-213 repeats assignment without recovery. review/debate_r2_claude_code.md:7 reports 118/300 failed draws and a full-sample error."
+    },
+    {
+      "finding_id": "C-003",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified failed draws and refits disappear without an enforced success requirement, while reported summaries can imply complete replication or universal significance. Actual failure frequency remains Hypothesis.",
+      "evidence": "replication/escape/01_analysis.R:202 suppresses errors; :221-237 summarizes surviving coefficients. 02_robustness.R:336-357 saves successful refits only; :370 applies all() to surviving p-values. 04_tables.R:228 prints requested N_BOOT."
+    },
+    {
+      "finding_id": "C-004",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified finite-grid confidence-set truncation and compression into a single interval can misreport weak-IV uncertainty. Actual disconnected or unbounded sets remain Hypothesis.",
+      "evidence": "replication/escape/02_robustness.R:240-241 fixes the search bounds; :259-267 reports accepted extrema and conflates empty with unbounded. :274-298 repeats the construction for binary outcomes."
+    },
+    {
+      "finding_id": "C-005",
+      "position": "KEEP",
+      "reason": "Conditional Moderate; no change. Verified collision mechanism, but most affected formulas print errors or execution stops. Claude's missing-column witness supports incomplete reporting rather than a general silent wrong-estimate claim. Actual collisions remain Hypothesis.",
+      "evidence": "replication/escape/master.R:65-79 permits suffixing and skips absent unsuffixed names; 01_analysis.R:29-42 prints formula failures. review/debate_r2_claude_code.md:8,18 reports an escaped_intensive missing column and an escaped_area_km2 crash."
+    },
+    {
+      "finding_id": "C-006",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified missing key and coercion assertions. Corrupt keys remain Hypothesis; unique escape keys do not multiply existing panel rows.",
+      "evidence": "replication/escape/master.R:57-69 coerces and merges without uniqueness checks. code/escape_classification/04_aggregate_to_panel.py:76-80 groups escape output by the merge key. review/debate_r2_claude_code.md:19 accepts this scope."
+    },
+    {
+      "finding_id": "C-007",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified estimator-specific sample removal, but dropping all-zero outcome groups is expected fixed-effect Poisson behavior. A much smaller real sample or misleading same-sample magnitude comparison remains Hypothesis.",
+      "evidence": "replication/escape/01_analysis.R:29-41 fits OLS and PPML; :55-57 disables removal; :215-217 fits CF-Poisson. review/findings.md:20 records synthetic sample differences; review/debate_r2_claude_code.md:20 scopes escalation to interpretation."
+    },
+    {
+      "finding_id": "C-008",
+      "position": "KEEP",
+      "reason": "Minor; no change. Verified redundant comparisons in demonstrated cases and missing version provenance. Blanket duplication is overstated because sample counts and standard-error adjustments can differ. The ruled-out singleton subclaim remains excluded.",
+      "evidence": "replication/escape/01_analysis.R:28-63 contrasts default removal with none; master.R:36-41 loads fixest without recording its version. review/findings.md:21 records both balanced-panel duplication and the singleton counterexample; review/ruled_out.md:7 excludes the incorrect subclaim."
+    },
+    {
+      "finding_id": "C-009",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified unpinned runtime installation and uncaught propagation. This can interrupt stress testing and table production; it does not establish silently incorrect saved estimates.",
+      "evidence": "replication/escape/03_stress_test.R:13-19 conditionally installs from GitHub without a revision. master.R:120-123 sources stages without recovery."
+    },
+    {
+      "finding_id": "G-007",
+      "position": "KEEP",
+      "reason": "Raise Minor to Moderate. Verified caller and table behavior, combined with Claude's documented dependency-source check, establishes loss of the distinction between no tipping point and a missing result in a paper table. This is a substantive reporting defect, although it changes no fitted estimate. Applicability to the installed Roar version remains Hypothesis.",
+      "evidence": "review/debate_r2_claude_code.md:3,23 records stressTestR HEAD 7bb3420, R/summary.R:75,87 returning one-row NA. replication/escape/03_stress_test.R:241-244,259-264 tests row count and retains NA; 04_tables.R:490-495 formats that NA instead of the Inf branch '$>$ 2.0'."
+    },
+    {
+      "finding_id": "C-011",
+      "position": "KEEP",
+      "reason": "Conditional Moderate; no change. Verified incomplete common-sample validation. Actual model-specific missingness remains Hypothesis; the standard upstream builder reduces this risk by asserting complete VPD and deriving outcome forms together.",
+      "evidence": "replication/escape/master.R:84 filters only binary outcomes; 01_analysis.R:29-45,133-144 requires other variables. code/06_build_analysis_panel.py:257 asserts VPD completeness; :260-269 derives outcome forms. master.R:22 consumes a differently named panel."
+    },
+    {
+      "finding_id": "C-012",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified discrepancy changes sample eligibility under the stated fire-area rule. Actual affected municipalities remain Hypothesis.",
+      "evidence": "replication/escape/02_robustness.R:105-109 computes an unweighted quarterly mean while describing a fire-area share. review/debate_r2_claude_code.md:9,25 records the 0.50 versus 0.01 witness and changed Check 4 membership."
+    },
+    {
+      "finding_id": "C-013",
+      "position": "KEEP",
+      "reason": "Minor; no change. Verified portability limitation under direct Rscript execution; the unconditional 'always' wording should remain restricted to that invocation.",
+      "evidence": "replication/escape/master.R:21-24 hard-codes Roar paths; :49 invokes zcat; :109-111 resolves the script-directory fallback under BASE_DIR."
+    },
+    {
+      "finding_id": "C-014",
+      "position": "KEEP",
+      "reason": "Minor; no change. Verified missing saved-model provenance validation. Actual stale or incompatible model use remains Hypothesis.",
+      "evidence": "replication/escape/02_robustness.R:13-15 loads all_models.rds without input-identity validation; master.R:106-123 permits selective execution."
+    },
+    {
+      "finding_id": "C-126",
+      "position": "KEEP",
+      "reason": "Minor; no change. Verified filename/provenance gap. An external rename or preparation step remains possible, so absence of the required real input remains Hypothesis.",
+      "evidence": "replication/escape/master.R:22 requires analysis_panel.csv.gz. code/06_build_analysis_panel.py:293-294,435-436 writes differently named panels. review/gpt_debate_r2.json records the repository search finding only master.R references outside review."
+    },
+    {
+      "finding_id": "C-101",
+      "position": "KEEP",
+      "reason": "Major; retain disagreement with Fatal. Verified the single-component IV does not establish escape specificity without additional exclusion restrictions. Claude's contained-only simulation demonstrates a concrete failure mechanism, not its occurrence in this panel. A total-fire treatment elsewhere does not establish nonzero contained or uncovered causal channels. The identification limitation warrants Major; the synthetic rejection rates do not warrant Fatal.",
+      "evidence": "replication/escape/01_analysis.R:79-92 estimates component first stages separately; :133-144 instruments escaped exposure alone. code/00_config.R:45 defines total-fire share in the main pipeline. review/debate_r2_claude_redteam.md:3,26 reports invented-DGP rejection rates of 30% for escaped IV and 27% for contained IV under contained-only truth."
+    },
+    {
+      "finding_id": "C-102",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified the contained IV reuses the reduced form and cannot independently establish escape specificity. Claude's synthetic disagreement rates support withdrawing the universal equal-significance claim.",
+      "evidence": "replication/escape/02_robustness.R:85-93 changes the endogenous exposure while retaining VPD and fixed effects; 04_tables.R:302 labels the exercise a placebo. review/debate_r2_claude_redteam.md:27 reports significance disagreement in 1%-8% of draws."
+    },
+    {
+      "finding_id": "C-103",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified unresolved exclusion concerns and lack of escape-specification resolution, rather than a demonstrated exclusion failure. Historical statements about unrun checks do not prove they have never subsequently run.",
+      "evidence": "code/26_plausibly_exogenous.R:28-34 explicitly calls the historical result inconclusive; code/28_channel_triage.R:37-40 records an unresolved seasonal contradiction. replication/escape/01_analysis.R:133-144 retains municipality and national-quarter effects. review/debate_r2_claude_redteam.md:44 distinguishes historical diagnostic and escape windows."
+    },
+    {
+      "finding_id": "C-104",
+      "position": "KEEP",
+      "reason": "Conditional Critical; no change. Verified default downloads cover 11 states and missing CAR coverage creates structural zero exposure classifications. Actual Roar coverage remains Hypothesis. The additional invocation evidence reinforces the existing severity; an unchanged reduced form does not protect exposure scaling or interpretation.",
+      "evidence": "code/escape_classification/02_download_car.py:32-39 defines the incomplete ALL_STATES list and 11 priorities; :151-157 defaults to priorities. run_pipeline.sh:61-63 supplies no state list. 03_classify_fires.py:420-421 skips absent state folders; :282-286 classifies empty CAR coverage as uncovered. review/debate_r2_claude_redteam.md:29 documents invocation searches."
+    },
+    {
+      "finding_id": "C-105",
+      "position": "KEEP",
+      "reason": "Major; retain disagreement with Critical. Verified construct ambiguity and strong parcel-size sensitivity under Claude's geometric assumptions. The calculation does not establish real parcel-size dominance, and a raster footprint crossing parcel boundaries is not independently proof of lost control or of misclassification. Real incidence and outcome distortion remain Hypothesis.",
+      "evidence": "code/escape_classification/03_classify_fires.py:67 defines 463.3127 m cells; :167-177 discards burn dates; :292-312 counts intersecting records; :579 permits one pixel; :382-386 attributes municipal scar area to escaped exposure. Independent python3 -B calculation using 463 m and contiguous square parcels returned crossing probabilities 0.994524, 0.711631, 0.271390, 0.090456 for 25,100,1000,10000 ha, confirming review/debate_r2_claude_redteam.md:30 under its stated assumptions."
+    },
+    {
+      "finding_id": "C-106",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified duplicate or overlapping registrations can create false multi-property labels. Major follows from the demonstrated mechanism and unverified prevalence, independently of Claude's concession. Critical consequences tied to material overlap prevalence or outcome-related registration remain Hypothesis.",
+      "evidence": "code/escape_classification/03_classify_fires.py:429-466 reads and concatenates geometries without deduplication or status filtering; :293-302 discards identifying attributes and counts matched rows. review/debate_r2_claude_redteam.md:31 supplies no real-data prevalence evidence."
+    },
+    {
+      "finding_id": "C-107",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified historical snapshot mismatch supports this severity independently of Claude's concession. A specifically 2026 snapshot, registration responding to fires, and resulting causal distortion remain Hypothesis. A changed estimate in a later subsample would not alone establish the source of distortion.",
+      "evidence": "code/escape_classification/03_classify_fires.py:25-26 identifies a current registration snapshot and historical boundary changes; :565-579 processes historical months using that framework. replication/escape/master.R:68 retains 2012 onward. review/debate_r2_claude_redteam.md:32 distinguishes the verified mismatch from hypothesized registration response."
+    },
+    {
+      "finding_id": "C-108",
+      "position": "KEEP",
+      "reason": "Major; retain disagreement with Critical. Verified rescues require a recorded operation, so these outcomes cannot automatically represent underlying victimization. The same-row construction establishes ascertainment dependence, but does not establish instrument-induced detection changes or their magnitude. n_operations counts source rows and is not demonstrated to be a complete independent inspection census; a null reduced form would not validate ascertainment.",
+      "evidence": "code/06_build_analysis_panel.py:203-205 aggregates rescues and source-row counts together; :253-263 zero-fills and derives TF outcomes; :271-272 derives inspected. notes/WORKLOG_2026-09-16.md:199-202 identifies enforcement selection. replication/escape/01_analysis.R:133-144 includes neither measure. A fresh rg search for inspected or n_operations in code/*.R and replication/escape/*.R returned no matches."
+    },
+    {
+      "finding_id": "C-109",
+      "position": "KEEP",
+      "reason": "Moderate; retain disagreement with Major. Verified differing outcome geography makes the shared contemporaneous specification require interpretation. It does not establish an incorrect lag or invalid estimate. A hypothetical referee demand and an out-of-scope manuscript do not supply evidence for escalation.",
+      "evidence": "notes/WORKLOG_2026-09-16.md:43-46 distinguishes rescue location from residence. replication/escape/master.R:94-96 groups both outcome families; 01_analysis.R:124-145 applies contemporaneous IV specifications to both. review/debate_r2_claude_redteam.md:34 acknowledges that this invalidates no estimate on its own."
+    },
+    {
+      "finding_id": "C-110",
+      "position": "KEEP",
+      "reason": "Major, scoped to causal comparison claims; no change. The uninstrumented horse race cannot establish the causal component contrast missing from the main IV. This supports Major independently of Claude's concession. Uncovered-fire omitted-variable bias remains Hypothesis; absent equality testing alone does not invalidate associations.",
+      "evidence": "replication/escape/01_analysis.R:260-273 fits uninstrumented escaped-plus-contained models; :287-292 prints coefficients without a comparison test. :133-144 instruments escaped exposure alone. review/debate_r2_claude_redteam.md:35 acknowledges the associative interpretation."
+    },
+    {
+      "finding_id": "C-112",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified quarterly summation cannot recover crossings lost during monthly classification. False containment is possible; universal downward bias remains unestablished because monthly merging can also create false escapes.",
+      "evidence": "code/escape_classification/03_classify_fires.py:23-24 claims quarterly mitigation; :565-579 processes scars monthly. 04_aggregate_to_panel.py:61-80 sums preclassified monthly quantities without reconnecting scars."
+    },
+    {
+      "finding_id": "C-113",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified municipality-only resampling does not reproduce the cross-municipality dependence allowed by quarter clustering. Control-function interpretation also requires maintained assumptions not established by the residual-coefficient test. Actual inferential distortion remains Hypothesis; zero inflation and mixed interval conventions alone do not prove invalidity.",
+      "evidence": "replication/escape/01_analysis.R:184-198 resamples municipalities and inserts linear first-stage residuals into Poisson; :226-237 derives uncertainty from bootstrap coefficients, mixes normal-reference p-values with percentile intervals, and labels a residual test as an endogeneity test."
+    },
+    {
+      "finding_id": "C-116",
+      "position": "KEEP",
+      "reason": "Major; no change, separate from G-001. Verified the intended proxy is an uninstrumented state leave-one-out exposure and does not establish resolution of interference. Actual endogenous-control bias remains Hypothesis; a particular synthetic near-equivalence to state-quarter effects is not general.",
+      "evidence": "replication/escape/02_robustness.R:146-151 defines the intended leave-one-out mean; :171-172 instruments own exposure only; :177-178 acknowledges the geographic proxy. review/gpt_debate_r2.json records the DGP-specific limitation of the earlier simulation."
+    },
+    {
+      "finding_id": "C-117",
+      "position": "KEEP",
+      "reason": "Conditional Major; no change. Verified eligibility depends on realized fire composition over the analysis period. The resulting target sample changes with the exposure process; actual selection bias and its magnitude remain Hypothesis.",
+      "evidence": "replication/escape/02_robustness.R:105-115 constructs eligibility from realized uncovered/total fire and retains never-fire municipalities; :127-134 estimates IV within those selected samples."
+    },
+    {
+      "finding_id": "C-118",
+      "position": "KEEP",
+      "reason": "Major; no change. Verified stress tests target naive estimators rather than IV/CF identification and do not cover systematic classification error. Claude's clamp and differential-detection witnesses strengthen that scope mismatch. The blanket attenuation claim remains rejected; simulations do not establish real measurement-error calibration.",
+      "evidence": "replication/escape/03_stress_test.R:31-85 defines naive OLS/PPML callbacks; :22 sets one SD grid; :160-173 floors or clamps outcomes; :237-238 uses significance tipping. review/debate_r2_claude_redteam.md:40 reports nonmonotone individual draws, clamp sensitivity, and a differential-detection witness."
+    },
+    {
+      "finding_id": "C-119",
+      "position": "DISPUTE",
+      "reason": "No standalone Major finding. Claude's narrowed argument identifies already-recorded limitations rather than an additional defect. Merge any supported identification interpretation into C-102/C-103 without counting it again. The absolute claim that no check can fail on identification also exceeds the evidence. Missing permutation, lead, or placebo-outcome methods remain unimplemented suggestions.",
+      "evidence": "review/debate_r2_claude_redteam.md:41 explicitly builds the narrowed claim from C-102, G-001, C-125, C-117, C-118 and C-004 and offers merger. replication/escape/02_robustness.R:63-97 labels the contained exercise a placebo; :243-267 actually tests candidate structural coefficients, although its confidence-set reporting is defective under C-004."
+    },
+    {
+      "finding_id": "C-120",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified numerous specifications and TF-only console emphasis. Symmetric paper tables weaken selective-reporting claims; outcome-dependent publication choices and resulting error-rate inflation remain Hypothesis.",
+      "evidence": "replication/escape/01_analysis.R:288-292 filters console horse-race output to TF; 02_robustness.R:365-379 emphasizes TF summaries. 04_tables.R:85-88 includes TF and UE columns. review/debate_r2_claude_redteam.md:42 acknowledges symmetric tables and saved models."
+    },
+    {
+      "finding_id": "C-121",
+      "position": "KEEP",
+      "reason": "Minor; retain disagreement with Moderate. Verified intensive-margin mislabel and changed exposure units. Claude's synthetic leverage concentration depends on invented area and effect distributions; it does not establish harmful concentration in these estimates. Raw area is a permissible estimand choice, and first-stage heterogeneity alone is not an error.",
+      "evidence": "code/00_config.R:45 defines total-fire share; replication/escape/01_analysis.R:30 uses escaped km². code/escape_classification/04_aggregate_to_panel.py:90-92 calls log1p(area), including zeros, intensive margin. review/debate_r2_claude_redteam.md:43 reports the synthetic concentration and concedes real concentration is unverified."
+    },
+    {
+      "finding_id": "C-122",
+      "position": "KEEP",
+      "reason": "Conditional Moderate; no change. Verified missing upper-coverage assertion, overlapping C-001. Out-of-coverage observations remain Hypothesis. The 2012 start matches classifier coverage; historical diagnostics' shorter window belongs under C-103 rather than a blanket main-panel truncation claim.",
+      "evidence": "replication/escape/master.R:68 imposes only a lower cutoff; code/escape_classification/run_pipeline.sh:55,73 requests 2012-2024. review/debate_r2_claude_redteam.md:44 withdraws the blanket 2021 claim and documents the diagnostic-window distinction."
+    },
+    {
+      "finding_id": "C-123",
+      "position": "KEEP",
+      "reason": "Moderate; no change. Verified two-way clustering does not cover all cross-municipality, cross-quarter dependence. Actual residual persistence and standard-error understatement remain Hypothesis. Claude's DGP-dependent rejection rates support retaining this conditional scope; the first-stage-gate subclaim is not separately sustained.",
+      "evidence": "replication/escape/01_analysis.R:133-144 clusters by municipality and quarter. review/debate_r2_claude_redteam.md:45 reports synthetic rejection rates from 5.3% to 17.0% as regional persistence changes and withdraws the gate subclaim."
+    },
+    {
+      "finding_id": "C-125",
+      "position": "WITHDRAW",
+      "reason": "Remain withdrawn; no standalone Minor finding. Verified this is an influence check, but the code does not claim it validates identification. Claude's unchanged retention and its use in C-119 provide no new contrary evidence. TF emphasis and incomplete-success summaries are already covered by C-120 and C-003.",
+      "evidence": "replication/escape/02_robustness.R:306-320 labels and implements leave-one-state-out refits; :365-380 summarizes coefficient ranges and significance without claiming an exclusion test. review/debate_r2_claude_redteam.md:41,46 adds no identification claim from the code."
+    }
+  ]
+}
