@@ -12,7 +12,7 @@ Read-only with respect to the pipeline. Writes to diagnostics/output/:
                               (for D9 Moran's I and the C-116 neighbour model)
 
 Usage:
-  python 01_geometry.py --base /storage/work/jfe4/forest_fires_and_trafficking
+  python 01_geometry.py --base /storage/work/jfe4/forest_fires_and_trafficking [--skip-d1]
 """
 
 import argparse
@@ -57,6 +57,8 @@ def find_muni_file(data_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="/storage/work/jfe4/forest_fires_and_trafficking")
+    ap.add_argument("--skip-d1", action="store_true",
+                    help="skip D1 (reads every CAR file; slow); build only municipality geometry and adjacency")
     args = ap.parse_args()
 
     base = Path(args.base)
@@ -73,53 +75,58 @@ def main():
     # ------------------------------------------------------------------
     # D1: CAR folders on disk (C-104), status-like columns (C-106)
     # ------------------------------------------------------------------
-    print("--- D1: CAR states on disk ---")
-    rows = []
-    status_rows = []
-    for uf in ALL_27_UF:
-        sdir = car_dir / uf
-        files = []
-        if sdir.exists():
-            files = (sorted(sdir.rglob("*.gpkg")) + sorted(sdir.rglob("*.shp"))
-                     + sorted(sdir.rglob("*.zip")))
-        n_features = 0
-        crs = ""
-        status_cols = []
-        read_errors = 0
-        for fp in files:
-            path = f"zip://{fp}" if fp.suffix == ".zip" else str(fp)
-            try:
-                if pyogrio is not None:
-                    info = pyogrio.read_info(path)
-                    n_features += int(info["features"])
-                    crs = crs or str(info["crs"])
-                    cols = list(info["fields"])
-                else:
-                    g = gpd.read_file(path, rows=1)
-                    cols = list(g.columns)
-                    crs = crs or str(g.crs)
-                    n_features = -1   # unknown without pyogrio
-                sc = [c for c in cols if STATUS_RE.search(c)]
-                status_cols.extend(sc)
-                if sc and pyogrio is not None:
-                    attrs = pyogrio.read_dataframe(path, columns=sc, read_geometry=False)
-                    for c in sc:
-                        vc = attrs[c].astype(str).value_counts(dropna=False)
-                        for val, cnt in vc.items():
-                            status_rows.append({"uf": uf, "file": fp.name, "column": c,
-                                                "value": val, "count": int(cnt)})
-            except Exception as e:
-                read_errors += 1
-                print(f"  {uf} {fp.name}: read error {e}")
-        rows.append({"uf": uf, "folder_exists": sdir.exists(), "n_files": len(files),
-                     "n_features": n_features, "crs": crs, "read_errors": read_errors,
-                     "status_like_columns": ";".join(sorted(set(status_cols)))})
-        print(f"  {uf}: folder={sdir.exists()} files={len(files)} features={n_features}")
-    d1 = pd.DataFrame(rows)
-    d1.to_csv(out_dir / "d1_car_states_on_disk.csv", index=False)
-    pd.DataFrame(status_rows).to_csv(out_dir / "d1_car_status_values.csv", index=False)
-    n_with = int((d1["n_files"] > 0).sum())
-    print(f"  States with CAR files: {n_with} of 27")
+    d1 = None
+    n_with = None
+    if args.skip_d1:
+        print("--- D1: skipped (--skip-d1) ---")
+    else:
+        print("--- D1: CAR states on disk ---")
+        rows = []
+        status_rows = []
+        for uf in ALL_27_UF:
+            sdir = car_dir / uf
+            files = []
+            if sdir.exists():
+                files = (sorted(sdir.rglob("*.gpkg")) + sorted(sdir.rglob("*.shp"))
+                         + sorted(sdir.rglob("*.zip")))
+            n_features = 0
+            crs = ""
+            status_cols = []
+            read_errors = 0
+            for fp in files:
+                path = f"zip://{fp}" if fp.suffix == ".zip" else str(fp)
+                try:
+                    if pyogrio is not None:
+                        info = pyogrio.read_info(path)
+                        n_features += int(info["features"])
+                        crs = crs or str(info["crs"])
+                        cols = list(info["fields"])
+                    else:
+                        g = gpd.read_file(path, rows=1)
+                        cols = list(g.columns)
+                        crs = crs or str(g.crs)
+                        n_features = -1   # unknown without pyogrio
+                    sc = [c for c in cols if STATUS_RE.search(c)]
+                    status_cols.extend(sc)
+                    if sc and pyogrio is not None:
+                        attrs = pyogrio.read_dataframe(path, columns=sc, read_geometry=False)
+                        for c in sc:
+                            vc = attrs[c].astype(str).value_counts(dropna=False)
+                            for val, cnt in vc.items():
+                                status_rows.append({"uf": uf, "file": fp.name, "column": c,
+                                                    "value": val, "count": int(cnt)})
+                except Exception as e:
+                    read_errors += 1
+                    print(f"  {uf} {fp.name}: read error {e}")
+            rows.append({"uf": uf, "folder_exists": sdir.exists(), "n_files": len(files),
+                         "n_features": n_features, "crs": crs, "read_errors": read_errors,
+                         "status_like_columns": ";".join(sorted(set(status_cols)))})
+            print(f"  {uf}: folder={sdir.exists()} files={len(files)} features={n_features}")
+        d1 = pd.DataFrame(rows)
+        d1.to_csv(out_dir / "d1_car_states_on_disk.csv", index=False)
+        pd.DataFrame(status_rows).to_csv(out_dir / "d1_car_status_values.csv", index=False)
+        n_with = int((d1["n_files"] > 0).sum())
+        print(f"  States with CAR files: {n_with} of 27")
 
     # ------------------------------------------------------------------
     # Municipality geometry: area, centroid, queen adjacency
@@ -165,10 +172,13 @@ def main():
 
     with open(out_dir / "summary_geometry.md", "w") as f:
         f.write("## D1 CAR on disk (C-104, C-106)\n")
-        f.write(f"- States with CAR files: {n_with} of 27\n")
-        f.write(f"- Missing: {', '.join(d1.loc[d1['n_files'] == 0, 'uf'])}\n")
-        f.write(f"- States with read errors: {', '.join(d1.loc[d1['read_errors'] > 0, 'uf']) or 'none'}\n")
-        f.write(f"- Status-like CAR columns found: {', '.join(sorted(set(';'.join(d1['status_like_columns']).split(';')) - {''})) or 'none'}\n\n")
+        if d1 is None:
+            f.write("- Skipped (--skip-d1)\n\n")
+        else:
+            f.write(f"- States with CAR files: {n_with} of 27\n")
+            f.write(f"- Missing: {', '.join(d1.loc[d1['n_files'] == 0, 'uf'])}\n")
+            f.write(f"- States with read errors: {', '.join(d1.loc[d1['read_errors'] > 0, 'uf']) or 'none'}\n")
+            f.write(f"- Status-like CAR columns found: {', '.join(sorted(set(';'.join(d1['status_like_columns']).split(';')) - {''})) or 'none'}\n\n")
         f.write("## Municipality geometry\n")
         f.write(f"- {len(geo)} municipalities; {len(adj)} queen pairs; isolated {n_isolated}\n")
     print("Done.")
