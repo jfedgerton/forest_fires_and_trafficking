@@ -23,18 +23,33 @@ new = load("new03", sys.argv[2])  # current 03_classify_fires.py
 
 d = tempfile.mkdtemp()
 mcd = os.path.join(d, "mcd"); os.makedirs(mcd)
-# two months, one tile
+# two months, two adjacent tiles (h13v10, h14v10) with a scar on the edge
+# mcd1: h13v10 only (no cross-tile merge) for the old-vs-new equality check;
+# old code (1430c42) cannot merge across tiles (float tile-edge mismatch).
+mcd1 = os.path.join(d, "mcd1"); os.makedirs(mcd1)
 for doy in ("245", "275"):
-    open(os.path.join(mcd, f"MCD64A1.A2016{doy}.h13v10.061.x.hdf"), "w").close()
+    for t in ("h13v10", "h14v10"):
+        open(os.path.join(mcd, f"MCD64A1.A2016{doy}.{t}.061.x.hdf"), "w").close()
+    open(os.path.join(mcd1, f"MCD64A1.A2016{doy}.h13v10.061.x.hdf"), "w").close()
 
 transform = new.get_modis_tile_transform(13, 10)
 px = new.MODIS_CELL_SIZE
 x0, y0 = transform.c, transform.f
 
 
+transform14 = new.get_modis_tile_transform(14, 10)
+W = new.MODIS_TILE_SIZE
+
+
 def fake_reader(path):
-    arr = np.zeros((60, 60), dtype=np.int16)
+    if "h14v10" in path:
+        arr = np.zeros((60, 60), dtype=np.int16)
+        if "A2016245" in path:
+            arr[10:13, 0:2] = 250    # right half of the cross-tile scar
+        return arr, transform14, "h14v10"
+    arr = np.zeros((60, W), dtype=np.int16)  # full width: edge at col W
     if "A2016245" in path:
+        arr[10:13, W - 2:W] = 250    # left half of the cross-tile scar
         arr[5:9, 5:9] = 250       # scar 1: 4x4 px
         arr[20:22, 20:22] = 250   # scar 2: 2x2 px
         arr[40, 40] = 250         # scar 3: 1 px, no CAR -> uncovered
@@ -55,7 +70,14 @@ def rect(r0, r1, c0, c1):
 # CAR: state AA (WFS style) and BB (portal style), incl. a duplicate overlap
 aa = [rect(4, 7, 4, 7), rect(7, 10, 4, 10), rect(4, 7, 4, 7),  # dup of #0
       rect(4, 8, 29, 32), rect(4, 8, 32, 36)]
-bb = [rect(19, 23, 19, 23), rect(49, 54, 9, 13)]
+# cross-tile scar sits on two properties, one per side of the tile edge
+aa += [rect(9, 14, W - 4, W), rect(9, 14, W, W + 4)]
+# BB gets an invalid bow-tie polygon overlapping scar 2
+from shapely.geometry import Polygon
+bowtie = Polygon([(x0 + 18 * px, y0 - 18 * px), (x0 + 24 * px, y0 - 24 * px),
+                  (x0 + 24 * px, y0 - 18 * px), (x0 + 18 * px, y0 - 24 * px)])
+assert not bowtie.is_valid
+bb = [rect(19, 23, 19, 23), rect(49, 54, 9, 13), bowtie]
 car = os.path.join(d, "car")
 for st, geoms, scol, lay in (("AA", aa, "status_imovel", "CAR_AA"),
                              ("BB", bb, "ind_status", "AREA_IMOVEL")):
@@ -69,35 +91,53 @@ for st, geoms, scol, lay in (("AA", aa, "status_imovel", "CAR_AA"),
 
 muni = os.path.join(d, "muni.gpkg")
 gpd.GeoDataFrame({"code_muni": [1, 2]},
-                 geometry=[rect(0, 30, 0, 60), rect(30, 60, 0, 60)],
+                 geometry=[rect(0, 30, 0, W + 60), rect(30, 60, 0, W + 60)],
                  crs=new.MODIS_CRS).to_crs("EPSG:4674").to_file(muni, driver="GPKG")
 
 for m in (old, new):
     m.read_mcd64a1_hdf = fake_reader
-    m.TILE_STATE_MAP = {"h13v10": ["AA", "BB"]}
+    m.TILE_STATE_MAP = {"h13v10": ["AA", "BB"], "h14v10": ["AA"]}
 
 
-def run(m, out, detail):
+def run(m, out, detail, src=None):
     if detail:
         os.environ["ESCAPE_DETAIL"] = "1"
     else:
         os.environ.pop("ESCAPE_DETAIL", None)
-    m.process_all(mcd, car, muni, out, 2016, 2016)
+    m.process_all(src or mcd, car, muni, out, 2016, 2016)
     return pd.read_csv(os.path.join(out, "fire_escape_classification_monthly.csv"))
 
 
 ok = True
 cols = None
-r_old = run(old, os.path.join(d, "o_old"), False)
+r_old = run(old, os.path.join(d, "o_old"), False, mcd1)
+r_new1 = run(new, os.path.join(d, "o_new1"), False, mcd1)
+r_det1 = run(new, os.path.join(d, "o_det1"), True, mcd1)
 r_new = run(new, os.path.join(d, "o_new"), False)
 r_det = run(new, os.path.join(d, "o_det"), True)
 key = ["year", "month", "code_muni"]
-for nm, r in (("new default", r_new), ("new detail", r_det)):
+a = r_new.sort_values(key).reset_index(drop=True)
+b = r_det[a.columns].sort_values(key).reset_index(drop=True)
+same = np.allclose(a.select_dtypes("number"), b.select_dtypes("number"))
+print(f"2-tile: new detail == new default: {same}"); ok &= same
+for nm, r in (("1-tile new default", r_new1), ("1-tile new detail", r_det1)):
     a = r_old.sort_values(key).reset_index(drop=True)
     b = r[a.columns].sort_values(key).reset_index(drop=True)
     same = np.allclose(a.select_dtypes("number"), b.select_dtypes("number"))
     print(f"{nm} == old: {same}"); ok &= same
 print(r_old[key + ["n_escaped", "n_contained", "n_uncovered"]].to_string(index=False))
+# classification strings, scar by scar, old vs new detail
+sj = pd.concat([pd.read_csv(os.path.join(d, "o_det", "detail", f"scars_2016_{mm}.csv.gz"))
+                for mm in ("09", "10")])
+n_cls_new = sj.groupby(["month", "classification"]).size()
+n_cls_old = (r_old.groupby("month")[["n_escaped", "n_contained", "n_uncovered"]]
+             .sum().stack())
+print(n_cls_new.to_string())
+ok &= int(n_cls_new.sum()) == len(sj)
+# the cross-tile scar is merged (6 px) and escaped
+xt = sj[(sj.month == 9) & (sj.n_pixels == 12)]  # 3x2 px on each side
+c0 = len(xt) == 1 and xt.classification.iloc[0] == "escaped"
+print("cross-tile scar merged + escaped:", c0); ok &= c0
 
 dd = os.path.join(d, "o_det", "detail")
 sc = pd.read_csv(os.path.join(dd, "scars_2016_09.csv.gz"))
@@ -107,7 +147,8 @@ print(sc.to_string(index=False)); print(ov.to_string(index=False))
 # scar 1 (16 px): AA#0 covers 4 px, AA#1 8 px, AA#2 dup of #0 -> union 12 px < sum 16
 s1 = sc.loc[sc.n_pixels == 16].iloc[0]
 o1 = ov[ov.scar_id == s1.scar_id]
-c1 = abs(s1.covered_m2 - 12 * px * px) / (px * px) < 1e-6
+# 1e-3 px tolerance: the 1 cm snap in the cross-tile merge moves area slightly
+c1 = abs(s1.covered_m2 - 12 * px * px) / (px * px) < 1e-3
 c2 = o1.overlap_m2.sum() > s1.covered_m2 * 1.2
 c3 = (sc.covered_m2 <= sc.area_m2 + 1e-3).all()
 c4 = set(props.columns) >= {"cod_imovel", "status", "created", "prop_row",
@@ -127,4 +168,25 @@ a = r_det.sort_values(key).reset_index(drop=True)
 b = r_res[a.columns].sort_values(key).reset_index(drop=True)
 same = a.equals(b) or np.allclose(a.select_dtypes("number"), b.select_dtypes("number"))
 print("resume == first run:", same); ok &= same
+
+# per-municipality coverage adds up to scar coverage
+sm = pd.read_csv(os.path.join(dd, "scar_muni_2016_09.csv.gz"))
+cm = sm.groupby("scar_id").covered_m2.sum()
+c7 = np.allclose(cm.reindex(sc.scar_id).fillna(0).values, sc.covered_m2.values)
+c8 = (sm.covered_m2 <= sm.intersection_area_m2 + 1e-3).all()
+print("muni coverage sums to scar coverage:", c7, "| <= muni area:", c8)
+ok &= c7 and c8
+# scar polygons stored
+gg = gpd.read_file(os.path.join(dd, "scar_geom_2016_09.gpkg"))
+c9 = len(gg) == len(sc)
+print("scar geometry stored:", c9); ok &= c9
+# manifest guards a resume with different settings
+os.environ["CAR_DROP_CANCELLED"] = "1"
+try:
+    run(new, os.path.join(d, "o_det"), True); print("manifest NOT enforced"); ok = False
+except RuntimeError as e:
+    print("manifest mismatch caught")
+os.environ.pop("CAR_DROP_CANCELLED")
+c10 = not any(f.endswith(".tmp") or f.startswith("tmp_") for f in os.listdir(dd))
+print("no temp files left:", c10); ok &= c10
 print("ALL DETAIL CHECKS PASS" if ok else "DETAIL CHECK FAILED")

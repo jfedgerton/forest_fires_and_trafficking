@@ -10,6 +10,7 @@
 #SBATCH --mem=96G
 #SBATCH --time=48:00:00
 #SBATCH --requeue
+#SBATCH --open-mode=append
 #SBATCH --output=logs/%x_%j.out
 # Run from the diag worktree (CRS reprojection, layer choice, scar detail);
 # its data/, output/ and venv/ are symlinks to the main copy.
@@ -23,6 +24,7 @@ OUT=output/escape_national
 # placement null) are computed afterwards without re-running. Also enables
 # per-month checkpoints in $OUT/parts so --requeue resumes.
 export ESCAPE_DETAIL=1
+unset CAR_DROP_CANCELLED  # never inherit it from the submitting shell
 mkdir -p "$OUT" logs
 echo "START $(date) HEAD $(git rev-parse --short HEAD)"
 for UF in AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO; do
