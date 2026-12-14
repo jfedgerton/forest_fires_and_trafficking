@@ -11,14 +11,18 @@
 #SBATCH --time=48:00:00
 #SBATCH --requeue
 #SBATCH --output=logs/%x_%j.out
-# Run from the diag worktree (has the CRS reprojection + layer/cancelled fixes);
+# Run from the diag worktree (CRS reprojection, layer choice, scar detail);
 # its data/, output/ and venv/ are symlinks to the main copy.
 cd /storage/work/jfe4/ffat_diag/code/escape_classification || exit 2
 module purge; module load python/3.12.12 gdal/3.6.4 hdf4/4.2.15
 source venv/bin/activate
 OUT=output/escape_national
-# Drop cancelled CAR registrations in every state (WFS files include them).
-export CAR_DROP_CANCELLED=1
+# Keep all CAR statuses (incl. cancelled) and write scar-level detail:
+# scar x property overlap areas + property status/type/creation date, so
+# escape definitions (cancelled dropped, min overlap, date filter, random-
+# placement null) are computed afterwards without re-running. Also enables
+# per-month checkpoints in $OUT/parts so --requeue resumes.
+export ESCAPE_DETAIL=1
 mkdir -p "$OUT" logs
 echo "START $(date) HEAD $(git rev-parse --short HEAD)"
 for UF in AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO; do

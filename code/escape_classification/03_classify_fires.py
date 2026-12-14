@@ -52,6 +52,7 @@ import numpy as np
 import pandas as pd
 import pyogrio
 import rasterio
+import shapely
 from pyhdf.SD import SD, SDC
 from rasterio.features import shapes as rasterio_shapes
 from scipy.ndimage import label as ndimage_label
@@ -272,7 +273,7 @@ def merge_cross_tile_scars(scars_list):
     return gpd.GeoDataFrame(records, crs=MODIS_CRS)
 
 
-def classify_scars(burn_scars_gdf, car_gdf):
+def classify_scars(burn_scars_gdf, car_gdf, return_pairs=False):
     """
     Classify each burn scar by how many CAR properties it overlaps.
 
@@ -284,15 +285,27 @@ def classify_scars(burn_scars_gdf, car_gdf):
         burn_scars_gdf = burn_scars_gdf.copy()
         burn_scars_gdf["n_properties"] = 0
         burn_scars_gdf["classification"] = "uncovered"
+        if return_pairs:
+            return burn_scars_gdf, pd.DataFrame(columns=["scar_id", "car_idx"])
         return burn_scars_gdf
 
-    # Reproject CAR to match burn scars CRS
-    car_reproj = car_gdf.to_crs(burn_scars_gdf.crs)
+    # Reproject CAR to match burn scars CRS (skip if the caller already did,
+    # so the CAR spatial index is built once and reused across months)
+    if car_gdf.crs == burn_scars_gdf.crs:
+        car_reproj = car_gdf
+    else:
+        car_reproj = car_gdf.to_crs(burn_scars_gdf.crs)
 
     # Spatial join: for each scar, find overlapping properties
+    # Pass a geometry-only frame through unchanged so a cached spatial index
+    # on it is reused (subsetting would create a new frame and a new index).
+    if list(car_reproj.columns) == ["geometry"]:
+        car_right = car_reproj
+    else:
+        car_right = car_reproj[["geometry"]]
     joined = gpd.sjoin(
         burn_scars_gdf[["geometry", "scar_id"]],
-        car_reproj[["geometry"]],
+        car_right,
         how="left",
         predicate="intersects",
     )
@@ -312,10 +325,17 @@ def classify_scars(burn_scars_gdf, car_gdf):
     result.loc[result["n_properties"] == 1, "classification"] = "contained"
     result.loc[result["n_properties"] > 1, "classification"] = "escaped"
 
+    if return_pairs:
+        hit = joined[joined["index_right"].notna()]
+        pos = car_reproj.index.get_indexer(hit["index_right"].astype(int))
+        assert (pos >= 0).all(), "sjoin index_right not found in CAR index"
+        pairs = pd.DataFrame({"scar_id": hit["scar_id"].values,
+                              "car_idx": pos})
+        return result, pairs
     return result
 
 
-def aggregate_to_municipality(classified_scars, muni_gdf):
+def aggregate_to_municipality(classified_scars, muni_gdf, return_overlay=False):
     """
     Intersect classified burn scars with municipality boundaries
     and aggregate to municipality-month level.
@@ -404,7 +424,78 @@ def aggregate_to_municipality(classified_scars, muni_gdf):
         0.0,
     )
 
+    if return_overlay:
+        return agg, overlay[["scar_id", "code_muni",
+                             "intersection_area_m2"]].copy()
     return agg
+
+
+# CAR attribute names: WFS (sicar_imoveis) first, portal export second.
+CAR_ATTR_COLUMNS = {
+    "cod_imovel": ["cod_imovel"],
+    "status": ["status_imovel", "ind_status"],
+    "tipo": ["tipo_imovel", "ind_tipo"],
+    "created": ["dat_criacao", "dat_criaca"],
+    "area_decl_ha": ["area", "num_area"],
+}
+
+
+def scar_detail_tables(classified, car_gdf, pairs):
+    """Scar-level and scar x property overlap tables (ESCAPE_DETAIL=1).
+
+    classified: scars with scar_id, n_pixels, area_m2, n_properties,
+        classification (MODIS sinusoidal CRS, which is equal-area).
+    car_gdf: CAR polygons in the same CRS, with state and prop_row.
+    pairs: DataFrame (scar_id, car_idx) of intersecting pairs, car_idx being
+        the positional row of car_gdf.
+
+    Returns (scars_df, overlaps_df). overlaps_df has one row per
+    scar x property with the overlap area; scars_df adds covered_m2, the
+    area of the scar covered by the UNION of its properties (overlapping
+    CAR claims are not double counted), so uncovered = area_m2 - covered_m2.
+    """
+    scars = classified[["scar_id", "n_pixels", "area_m2", "n_properties",
+                        "classification"]].copy()
+    cent = classified.geometry.centroid
+    scars["cx"] = cent.x.values
+    scars["cy"] = cent.y.values
+    scars["covered_m2"] = 0.0
+    if pairs.empty:
+        return scars, pd.DataFrame(columns=["scar_id", "state", "prop_row",
+                                            "overlap_m2"])
+
+    scar_geom = classified.set_index("scar_id").geometry
+    a = scar_geom.loc[pairs["scar_id"].values].values
+    b = car_gdf.geometry.values[pairs["car_idx"].values]
+    # Repair only the CAR polygons that take part in a pair; GEOS
+    # intersection can raise on invalid input. Classification itself is
+    # unchanged (it uses the unrepaired polygons, as before).
+    b = np.asarray(b, dtype=object)
+    bad = ~shapely.is_valid(b)
+    if bad.any():
+        b[bad] = shapely.make_valid(b[bad])
+    pieces = shapely.intersection(np.asarray(a, dtype=object), b)
+    overlaps = pd.DataFrame({
+        "scar_id": pairs["scar_id"].values,
+        "state": car_gdf["state"].values[pairs["car_idx"].values],
+        "prop_row": car_gdf["prop_row"].values[pairs["car_idx"].values],
+        "overlap_m2": shapely.area(pieces),
+    })
+
+    covered = {}
+    order = np.argsort(pairs["scar_id"].values, kind="stable")
+    sid_sorted = pairs["scar_id"].values[order]
+    pieces_sorted = pieces[order]
+    starts = np.flatnonzero(np.r_[True, sid_sorted[1:] != sid_sorted[:-1]])
+    ends = np.r_[starts[1:], len(sid_sorted)]
+    for st, en in zip(starts, ends):
+        if en - st == 1:
+            covered[sid_sorted[st]] = shapely.area(pieces_sorted[st])
+        else:
+            covered[sid_sorted[st]] = shapely.area(
+                shapely.union_all(pieces_sorted[st:en]))
+    scars["covered_m2"] = scars["scar_id"].map(covered).fillna(0.0)
+    return scars, overlaps
 
 
 def load_car_for_states(car_dir, states):
@@ -499,7 +590,20 @@ def load_car_for_states(car_dir, states):
     for i, g in enumerate(all_gdfs):
         if g.crs is None:
             raise ValueError(f"CAR file for state {g['state'].iloc[0]} has no CRS")
-        all_gdfs[i] = g[["geometry", "state"]].to_crs(target_crs)
+        # Keep harmonised property attributes (WFS vs portal field names) so
+        # escape definitions can be rebuilt later from the scar detail files.
+        # prop_row = row number within the state's file: a stable property id.
+        out = g[["geometry", "state"]].copy()
+        out["prop_row"] = np.arange(len(g), dtype=np.int64)
+        for target, candidates in CAR_ATTR_COLUMNS.items():
+            found = [c for c in candidates if c in g.columns]
+            if found:
+                out[target] = g[found[0]].values
+            else:
+                print(f"  WARNING: {g['state'].iloc[0]} CAR has no {target} "
+                      f"column (looked for {candidates})")
+                out[target] = pd.NA
+        all_gdfs[i] = out.to_crs(target_crs)
     merged = pd.concat(all_gdfs, ignore_index=True)
     return gpd.GeoDataFrame(merged, geometry="geometry", crs=target_crs)
 
@@ -595,12 +699,39 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
 
     # H8: CAR data cache (loaded once per state, reused across months)
     car_cache = {}
+    car_combined_cache = {}  # frozenset(states) -> combined CAR in MODIS CRS
+    car_geom_cache = {}      # same, geometry column only (spatial index reuse)
+
+    # ESCAPE_DETAIL=1: write scar-level detail (scar, scar x property overlap
+    # areas, scar x municipality areas, CAR property attributes) so escape
+    # can be redefined later without re-running, and checkpoint each month
+    # under out_dir/parts/ so a requeued job resumes instead of restarting.
+    # Only use with a fresh out_dir: existing parts are trusted as done.
+    detail = os.environ.get("ESCAPE_DETAIL") == "1"
+    if detail:
+        detail_dir = out_path / "detail"
+        parts_dir = out_path / "parts"
+        detail_dir.mkdir(exist_ok=True)
+        parts_dir.mkdir(exist_ok=True)
+        print(f"  ESCAPE_DETAIL=1: detail -> {detail_dir}, parts -> {parts_dir}")
 
     all_results = []
     failed_log = []  # H6: track every failed tile
     n_groups = len(file_groups)
 
     for gi, ((year, month), files) in enumerate(sorted(file_groups.items())):
+        if detail:
+            done_file = parts_dir / f"done_{year}_{month:02d}"
+            if done_file.exists():
+                part = parts_dir / f"muni_{year}_{month:02d}.csv"
+                if part.exists():
+                    all_results.append(pd.read_csv(part))
+                fpart = parts_dir / f"failed_{year}_{month:02d}.csv"
+                if fpart.exists():
+                    failed_log.extend(pd.read_csv(fpart).to_dict("records"))
+                print(f"[{gi+1}/{n_groups}] {year}-{month:02d} done earlier, "
+                      f"loaded checkpoint")
+                continue
         print(f"\n[{gi+1}/{n_groups}] {year}-{month:02d} ({len(files)} tiles)")
 
         month_scars = []
@@ -633,6 +764,14 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
             if month_failed_tiles:
                 print(f"  WARNING: {len(month_failed_tiles)} tiles failed, "
                       f"0 succeeded for {year}-{month:02d}")
+            if detail:
+                month_fail = [r for r in failed_log
+                              if r["year"] == year and r["month"] == month]
+                if month_fail:
+                    pd.DataFrame(month_fail).to_csv(
+                        parts_dir / f"failed_{year}_{month:02d}.csv",
+                        index=False)
+                done_file.touch()
             continue
 
         # Step 2: merge scars across tile boundaries (H3)
@@ -646,27 +785,72 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
             merged_scars["scar_id"] = range(1, len(merged_scars) + 1)
 
         # Step 3: load CAR data (H8: cached per state)
-        for state in relevant_states:
+        # Reprojected to the MODIS CRS once at load (not every month), and
+        # the combined frame is reused while the state set is unchanged, so
+        # its spatial index is built once instead of once per month.
+        for state in sorted(relevant_states):
             if state not in car_cache:
                 state_gdf = load_car_for_states(car_dir, [state])
                 if not state_gdf.empty:
+                    state_gdf = state_gdf.to_crs(MODIS_CRS)
                     car_cache[state] = state_gdf
                     print(f"  Cached CAR for {state}: "
                           f"{len(state_gdf)} properties")
+                    if detail:
+                        prop_file = detail_dir / f"car_properties_{state}.csv.gz"
+                        if not prop_file.exists():
+                            props = pd.DataFrame(state_gdf.drop(
+                                columns="geometry"))
+                            props["area_geom_m2"] = state_gdf.geometry.area.values
+                            props["is_valid"] = state_gdf.geometry.is_valid.values
+                            props.to_csv(prop_file, index=False)
+                            print(f"  {state}: {(~props['is_valid']).sum()} "
+                                  f"invalid CAR polygons of {len(props)}")
 
-        car_gdfs = [car_cache[s] for s in relevant_states if s in car_cache]
-        if car_gdfs:
-            car_combined = gpd.GeoDataFrame(
-                pd.concat(car_gdfs, ignore_index=True)
-            )
-        else:
-            car_combined = gpd.GeoDataFrame()
+        state_key = frozenset(s for s in relevant_states if s in car_cache)
+        if state_key not in car_combined_cache:
+            car_combined_cache.clear()
+            if state_key:
+                car_combined_cache[state_key] = gpd.GeoDataFrame(
+                    pd.concat([car_cache[s] for s in sorted(state_key)],
+                              ignore_index=True),
+                    geometry="geometry", crs=MODIS_CRS)
+            else:
+                car_combined_cache[state_key] = gpd.GeoDataFrame()
+        car_combined = car_combined_cache[state_key]
+        if state_key not in car_geom_cache:
+            car_geom_cache.clear()
+            car_geom_cache[state_key] = (car_combined[["geometry"]]
+                                         if state_key else car_combined)
+        car_geom = car_geom_cache[state_key]
 
         # Step 4: classify scars
-        classified = classify_scars(merged_scars, car_combined)
+        if detail:
+            classified, pairs = classify_scars(merged_scars, car_geom,
+                                               return_pairs=True)
+        else:
+            classified = classify_scars(merged_scars, car_geom)
 
         # Step 5: aggregate to municipality (H2: intersection areas)
-        muni_agg = aggregate_to_municipality(classified, muni_gdf)
+        if detail:
+            res = aggregate_to_municipality(classified, muni_gdf,
+                                            return_overlay=True)
+            if isinstance(res, tuple):
+                muni_agg, scar_muni = res
+            else:
+                muni_agg, scar_muni = res, pd.DataFrame(
+                    columns=["scar_id", "code_muni", "intersection_area_m2"])
+            scars_df, overlaps_df = scar_detail_tables(
+                classified, car_combined, pairs)
+            tag = f"{year}_{month:02d}"
+            for name, df in (("scars", scars_df), ("scar_property", overlaps_df),
+                             ("scar_muni", scar_muni)):
+                df = df.copy()
+                df["year"] = year
+                df["month"] = month
+                df.to_csv(detail_dir / f"{name}_{tag}.csv.gz", index=False)
+        else:
+            muni_agg = aggregate_to_municipality(classified, muni_gdf)
 
         if not muni_agg.empty:
             muni_agg["year"] = year
@@ -677,6 +861,18 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
             print(f"  -> {len(muni_agg)} municipalities with fire"
                   + (f" ({len(month_failed_tiles)} tiles failed)"
                      if month_failed_tiles else ""))
+
+        if detail:
+            # Checkpoint: write the month's results, then the done marker
+            # last, so a crash mid-write leaves the month to be redone.
+            if not muni_agg.empty:
+                muni_agg.to_csv(parts_dir / f"muni_{tag}.csv", index=False)
+            month_fail = [r for r in failed_log
+                          if r["year"] == year and r["month"] == month]
+            if month_fail:
+                pd.DataFrame(month_fail).to_csv(
+                    parts_dir / f"failed_{tag}.csv", index=False)
+            done_file.touch()
 
     if not all_results:
         print("\nNo results produced.")
