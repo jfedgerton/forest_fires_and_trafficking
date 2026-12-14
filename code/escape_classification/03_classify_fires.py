@@ -461,9 +461,17 @@ def load_car_for_states(car_dir, states):
         print("  WARNING: No CAR data loaded for any state")
         return gpd.GeoDataFrame()
 
-    first_crs = all_gdfs[0].crs
+    # States may come from different sources (GeoServer WFS gpkg vs portal
+    # shapefile zips) with different CRS. Concatenating without reprojecting
+    # would silently mislabel coordinates, so bring every state to SIRGAS 2000
+    # (EPSG:4674, the WFS CRS) first and fail loudly if a CRS is missing.
+    target_crs = "EPSG:4674"
+    for i, g in enumerate(all_gdfs):
+        if g.crs is None:
+            raise ValueError(f"CAR file for state {g['state'].iloc[0]} has no CRS")
+        all_gdfs[i] = g[["geometry", "state"]].to_crs(target_crs)
     merged = pd.concat(all_gdfs, ignore_index=True)
-    return gpd.GeoDataFrame(merged, geometry="geometry", crs=first_crs)
+    return gpd.GeoDataFrame(merged, geometry="geometry", crs=target_crs)
 
 
 def parse_hdf_filename(hdf_path):
