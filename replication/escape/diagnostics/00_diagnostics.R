@@ -45,12 +45,16 @@ cat(sprintf("Sections: %s; fixef.rm: %s\n", paste(DIAG_SECTIONS, collapse = ",")
 # -----------------------------------------------------------------------------
 BASE_DIR    <- Sys.getenv("ESCAPE_BASE", "/storage/work/jfe4/forest_fires_and_trafficking")
 PANEL_PATH  <- file.path(BASE_DIR, "analysis_panel.csv.gz")
-ESC_DIR     <- file.path(BASE_DIR, "code/escape_classification/output/escape")
-ESCAPE_PATH <- file.path(ESC_DIR, "escape_quarterly.csv")
+# ESCAPE_DIR / ESCAPE_FILE: point at another escape measure, e.g. the national
+# run's definitions (output/escape_national/definitions/escape_quarterly_D1_noCA.csv)
+# DIAG_OUT_DIR: write diagnostics elsewhere so the main output is not overwritten
+ESC_DIR     <- Sys.getenv("ESCAPE_DIR", file.path(BASE_DIR, "code/escape_classification/output/escape"))
+ESCAPE_PATH <- Sys.getenv("ESCAPE_FILE", file.path(ESC_DIR, "escape_quarterly.csv"))
 FAILED_PATH <- file.path(ESC_DIR, "failed_tiles.csv")
 RUN_OUT     <- file.path(BASE_DIR, "replication/escape/output")          # last pipeline run
-DIAG_OUT    <- file.path(BASE_DIR, "replication/escape/diagnostics/output")
-ADJ_PATH    <- file.path(DIAG_OUT, "muni_adjacency.csv")                   # from 01_geometry.py
+DIAG_OUT_MAIN <- file.path(BASE_DIR, "replication/escape/diagnostics/output")
+DIAG_OUT    <- Sys.getenv("DIAG_OUT_DIR", DIAG_OUT_MAIN)
+ADJ_PATH    <- file.path(DIAG_OUT_MAIN, "muni_adjacency.csv")              # from 01_geometry.py
 N_BOOT_THETA <- as.integer(Sys.getenv("N_BOOT_THETA", "200"))
 
 dir.create(DIAG_OUT, recursive = TRUE, showWarnings = FALSE)

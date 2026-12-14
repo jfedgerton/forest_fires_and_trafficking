@@ -205,4 +205,19 @@ except RuntimeError as e:
 os.environ.pop("CAR_DROP_CANCELLED")
 c10 = not any(f.endswith(".tmp") or f.startswith("tmp_") for f in os.listdir(dd))
 print("no temp files left:", c10); ok &= c10
+# 05_escape_definitions.py on the detail output (argv[3]): D0 must reproduce
+# 03 (asserted inside 05); dropping CA turns the cross-tile and diagonal scars
+# (each on one active + one cancelled property) from escaped to contained.
+if len(sys.argv) > 3:
+    import subprocess
+    r = subprocess.run([sys.executable, "-I", sys.argv[3], "--esc_dir",
+                        os.path.join(d, "o_det")], capture_output=True, text=True)
+    print(r.stdout[-1500:]); print(r.stderr[-1500:])
+    ok &= r.returncode == 0 and "D0 reproduces 03" in r.stdout
+    defs = os.path.join(d, "o_det", "definitions")
+    q0 = pd.read_csv(os.path.join(defs, "escape_quarterly_D0_base.csv"))
+    q1 = pd.read_csv(os.path.join(defs, "escape_quarterly_D1_noCA.csv"))
+    d_esc = q0.n_escaped_scars.sum() - q1.n_escaped_scars.sum()
+    print("D1 removes 2 escaped scars (cross-tile, diagonal):", d_esc == 2, d_esc)
+    ok &= d_esc == 2
 print("ALL DETAIL CHECKS PASS" if ok else "DETAIL CHECK FAILED")

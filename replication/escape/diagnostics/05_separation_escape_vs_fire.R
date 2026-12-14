@@ -41,7 +41,7 @@ if (nzchar(Sys.getenv("SEP_DATA"))) {
   source(file.path(Sys.getenv("ESCAPE_BASE"), "replication/escape/diagnostics/00_diagnostics.R"))
   stopifnot(nrow(merged_esc) == 284070)
   d <- copy(merged_esc)
-  adj <- fread(file.path(DIAG_OUT, "muni_adjacency.csv"))
+  adj <- fread(ADJ_PATH)
   out_dir <- Sys.getenv("SEP_OUT", DIAG_OUT)
 }
 setFixest_estimation(fixef.rm = "singletons")
