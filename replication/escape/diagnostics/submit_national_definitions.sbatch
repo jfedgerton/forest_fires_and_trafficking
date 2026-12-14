@@ -17,7 +17,8 @@
 # Open partition: free, preemptible; fully re-runnable (~1 h).
 # =====================================================================
 #SBATCH --job-name=escape_national_defs
-#SBATCH --partition=open
+#SBATCH --account=open
+#SBATCH --partition=basic
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
