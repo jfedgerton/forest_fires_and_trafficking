@@ -56,6 +56,8 @@ import shapely
 from pyhdf.SD import SD, SDC
 from rasterio.features import shapes as rasterio_shapes
 from scipy.ndimage import label as ndimage_label
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
@@ -248,25 +250,43 @@ def merge_cross_tile_scars(scars_list):
     all_scars["geometry"] = shapely.set_precision(
         all_scars["geometry"].values, grid_size=0.01)
 
-    # Union all scar geometries — touching polygons from adjacent tiles merge
-    merged_geom = unary_union(all_scars.geometry)
-
-    # Explode back to individual polygons
-    if merged_geom.is_empty:
+    # Keep each scar's identity: make_valid turns an 8-connected scar whose
+    # pixels touch only diagonally into a MultiPolygon, and the old
+    # union-then-explode split it into 4-connected pieces (undoing H1).
+    # Instead, join only scars that touch each other (edge or corner), which
+    # within a tile never happens (8-conn labels are separated by >= 1 px),
+    # so only scars meeting across a tile seam are combined.
+    geoms = all_scars["geometry"].values
+    polygonal = []
+    for g in geoms:
+        if g.geom_type in ("Polygon", "MultiPolygon"):
+            polygonal.append(g)
+        else:  # GeometryCollection from make_valid: keep polygon parts
+            parts = [p for p in shapely.get_parts(g)
+                     if p.geom_type in ("Polygon", "MultiPolygon")]
+            polygonal.append(shapely.union_all(parts) if parts else None)
+    keep = np.array([g is not None and not g.is_empty for g in polygonal])
+    geoms = np.array(polygonal, dtype=object)[keep]
+    if len(geoms) == 0:
         return gpd.GeoDataFrame(
             columns=["geometry", "scar_id", "n_pixels", "area_m2"],
             crs=MODIS_CRS,
         )
-    elif merged_geom.geom_type == "MultiPolygon":
-        polys = list(merged_geom.geoms)
-    elif merged_geom.geom_type == "Polygon":
-        polys = [merged_geom]
-    else:
-        # GeometryCollection or other — extract polygons
-        polys = [g for g in merged_geom.geoms if g.geom_type == "Polygon"]
+
+    tree = shapely.STRtree(geoms)
+    left, right = tree.query(geoms, predicate="intersects")
+    adj = coo_matrix((np.ones(len(left)), (left, right)),
+                     shape=(len(geoms), len(geoms)))
+    n_comp, comp = connected_components(adj, directed=False)
 
     records = []
-    for i, poly in enumerate(polys, start=1):
+    order = np.argsort(comp, kind="stable")
+    comp_sorted = comp[order]
+    starts = np.flatnonzero(np.r_[True, comp_sorted[1:] != comp_sorted[:-1]])
+    ends = np.r_[starts[1:], len(comp_sorted)]
+    for i, (st, en) in enumerate(zip(starts, ends), start=1):
+        members = geoms[order[st:en]]
+        poly = members[0] if len(members) == 1 else shapely.union_all(members)
         area = poly.area
         records.append({
             "geometry": poly,
@@ -821,14 +841,11 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
             continue
 
         # Step 2: merge scars across tile boundaries (H3)
-        if len(month_scars) > 1:
-            merged_scars = merge_cross_tile_scars(month_scars)
-            n_before = sum(len(s) for s in month_scars)
-            print(f"  Cross-tile merge: {n_before} raw -> {len(merged_scars)} merged")
-        else:
-            merged_scars = month_scars[0].copy()
-            # Re-index scar_ids for consistency
-            merged_scars["scar_id"] = range(1, len(merged_scars) + 1)
+        # Always run the merge, even for one tile, so every month gets the
+        # same geometry handling (make_valid, snap, 8-connected scars).
+        merged_scars = merge_cross_tile_scars(month_scars)
+        n_before = sum(len(s) for s in month_scars)
+        print(f"  Cross-tile merge: {n_before} raw -> {len(merged_scars)} merged")
 
         # Step 3: load CAR data (H8: cached per state)
         # Reprojected to the MODIS CRS once at load (not every month), and

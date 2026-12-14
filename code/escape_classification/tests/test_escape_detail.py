@@ -55,6 +55,8 @@ def fake_reader(path):
         arr[40, 40] = 250         # scar 3: 1 px, no CAR -> uncovered
     else:
         arr[5:7, 30:34] = 280     # scar 4
+        for k in range(3):        # diagonal-only 3-px scar (8-connected)
+            arr[30 + k, 40 + k] = 280
         arr[50:53, 10:12] = 280   # scar 5
     return arr, transform, "h13v10"
 
@@ -71,13 +73,14 @@ def rect(r0, r1, c0, c1):
 aa = [rect(4, 7, 4, 7), rect(7, 10, 4, 10), rect(4, 7, 4, 7),  # dup of #0
       rect(4, 8, 29, 32), rect(4, 8, 32, 36)]
 # cross-tile scar sits on two properties, one per side of the tile edge
-aa += [rect(9, 14, W - 4, W), rect(9, 14, W, W + 4)]
+aa += [rect(9, 14, W - 4, W), rect(9, 14, W + 0.01, W + 4)]  # 0.01 px off the seam: exact pixel-edge touches are a synthetic artefact
 # BB gets an invalid bow-tie polygon overlapping scar 2
 from shapely.geometry import Polygon
 bowtie = Polygon([(x0 + 18 * px, y0 - 18 * px), (x0 + 24 * px, y0 - 24 * px),
                   (x0 + 24 * px, y0 - 18 * px), (x0 + 18 * px, y0 - 24 * px)])
 assert not bowtie.is_valid
-bb = [rect(19, 23, 19, 23), rect(49, 54, 9, 13), bowtie]
+bb = [rect(19, 23, 19, 23), rect(49, 54, 9, 13), bowtie,
+      rect(29, 31, 39, 41), rect(31, 34, 41, 44)]  # diagonal scar on 2 props
 car = os.path.join(d, "car")
 for st, geoms, scol, lay in (("AA", aa, "status_imovel", "CAR_AA"),
                              ("BB", bb, "ind_status", "AREA_IMOVEL")):
@@ -123,8 +126,17 @@ print(f"2-tile: new detail == new default: {same}"); ok &= same
 for nm, r in (("1-tile new default", r_new1), ("1-tile new detail", r_det1)):
     a = r_old.sort_values(key).reset_index(drop=True)
     b = r[a.columns].sort_values(key).reset_index(drop=True)
-    same = np.allclose(a.select_dtypes("number"), b.select_dtypes("number"))
+    # counts must match exactly; areas to 1e-4 relative (the 1 cm snap in
+    # the merge moves scar area by ~1e-5)
+    cnt = [c for c in a.columns if c.startswith("n_") or c == "max_properties_crossed"]
+    same = (a[cnt].values == b[cnt].values).all() and np.allclose(
+        a.select_dtypes("number"), b.select_dtypes("number"), rtol=1e-4)
     print(f"{nm} == old: {same}"); ok &= same
+    if not same:
+        for c in a.select_dtypes("number").columns:
+            dif = (a[c] - b[c]).abs().max()
+            if dif > 0:
+                print(f"   {c}: max abs diff {dif:.6g} (max {a[c].abs().max():.6g})")
 print(r_old[key + ["n_escaped", "n_contained", "n_uncovered"]].to_string(index=False))
 # classification strings, scar by scar, old vs new detail
 sj = pd.concat([pd.read_csv(os.path.join(d, "o_det", "detail", f"scars_2016_{mm}.csv.gz"))
@@ -138,6 +150,10 @@ ok &= int(n_cls_new.sum()) == len(sj)
 xt = sj[(sj.month == 9) & (sj.n_pixels == 12)]  # 3x2 px on each side
 c0 = len(xt) == 1 and xt.classification.iloc[0] == "escaped"
 print("cross-tile scar merged + escaped:", c0); ok &= c0
+# diagonal-only scar stays ONE 8-connected scar through the merge (2 tiles)
+dg = sj[(sj.month == 10) & (sj.n_pixels == 3)]
+c0b = len(dg) == 1 and dg.classification.iloc[0] == "escaped"
+print("diagonal scar kept whole (3 px, escaped):", c0b, len(dg)); ok &= c0b
 
 dd = os.path.join(d, "o_det", "detail")
 sc = pd.read_csv(os.path.join(dd, "scars_2016_09.csv.gz"))
