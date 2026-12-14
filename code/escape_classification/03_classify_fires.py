@@ -50,6 +50,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyogrio
 import rasterio
 from pyhdf.SD import SD, SDC
 from rasterio.features import shapes as rasterio_shapes
@@ -426,15 +427,44 @@ def load_car_for_states(car_dir, states):
 
         loaded = False
 
+        # One CAR file per state, or properties would be counted twice
+        # (e.g. a WFS CAR_<UF>.gpkg next to a portal <UF>_AREA_IMOVEL.gpkg).
+        if len(gpkg_files) > 1:
+            raise ValueError(f"{len(gpkg_files)} CAR gpkg files for {state}: "
+                             f"{[p.name for p in gpkg_files]}; keep one")
+
         for gpkg in gpkg_files:
             try:
-                gdf = gpd.read_file(gpkg)
+                # Portal gpkgs also hold a non-spatial DICIONARIO table, so
+                # name the property layer instead of relying on layer order.
+                layer_names = [l[0] for l in pyogrio.list_layers(gpkg)]
+                car_layers = [l for l in layer_names
+                              if l in (f"CAR_{state}", "AREA_IMOVEL")]
+                if len(car_layers) != 1:
+                    raise ValueError(f"cannot pick CAR layer in {gpkg.name}: "
+                                     f"{layer_names}")
+                gdf = gpd.read_file(gpkg, layer=car_layers[0])
+                # CAR_DROP_CANCELLED=1: drop cancelled registrations (CA).
+                # WFS files include them (status_imovel); the portal export
+                # (ind_status) does not, so this makes sources comparable.
+                if os.environ.get("CAR_DROP_CANCELLED") == "1":
+                    status_col = [c for c in ("status_imovel", "ind_status")
+                                  if c in gdf.columns]
+                    if len(status_col) != 1:
+                        raise ValueError(f"no status column in {gpkg.name}")
+                    n0 = len(gdf)
+                    gdf = gdf[gdf[status_col[0]] != "CA"]
+                    print(f"  {state}: dropped {n0 - len(gdf)} cancelled "
+                          f"of {n0} properties")
                 gdf["state"] = state
                 all_gdfs.append(gdf)
                 print(f"  Loaded CAR for {state}: {len(gdf)} properties ({gpkg.name})")
                 loaded = True
             except Exception as e:
+                # Fail loudly: a silently skipped state would mean all its
+                # fires get classified as "uncovered".
                 print(f"  Error loading {gpkg}: {e}")
+                raise
 
         if not loaded:
             for shp in shp_files:
