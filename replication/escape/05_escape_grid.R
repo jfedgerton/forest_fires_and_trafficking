@@ -6,10 +6,13 @@
 # Grid: 6 escape definitions (D0-D5, national 27-state CAR)
 #     x 5 forms (area km2, any escaped fire, log(1+area), share of burned area,
 #                number of escaped scars)
-#     x 6 outcomes (tf_count, tf_log1p, tf_binary, ue_count, ue_log1p, ue_binary)
+#     x 8 outcome specs: OLS on tf_count, tf_log1p, tf_binary, ue_count,
+#       ue_log1p, ue_binary, plus Poisson (PPML, fepois) on tf_count, ue_count
 #     x 4 timings (same quarter, lag 1, lag 2, fire season Q3-Q4 only)
-#   = 720 plain OLS regressions: y ~ x | code_muni + yq, SEs two-way clustered
-#     by municipality and year-quarter (same as naive_ols_* in 01_analysis.R).
+#   = 960 regressions: y ~ x | code_muni + yq, SEs two-way clustered by
+#     municipality and year-quarter (same as naive_ols_* / naive_ppml_* in
+#     01_analysis.R). PPML drops municipalities with no cases (smaller N);
+#     its 1-SD effect is 100 * (exp(b * sd_x) - 1), a percent change.
 #
 # Sample: master.R's own data preparation (sourced, no stage run) for each
 # definition, with 2020Q3 kept (no failed-tile drop). The share form uses
@@ -55,7 +58,8 @@ forms <- c(area   = "escaped_area_km2",
            share  = "pct_escaped",
            count  = "n_escaped_scars")
 
-outcomes <- c("tf_count", "tf_log1p", "tf_binary", "ue_count", "ue_log1p", "ue_binary")
+outcomes <- c("tf_count", "tf_log1p", "tf_binary", "ue_count", "ue_log1p", "ue_binary",
+              "tf_count_ppml", "ue_count_ppml")
 timings  <- c("t", "lag1", "lag2", "season")
 
 results <- list()
@@ -105,24 +109,42 @@ for (d in defs) {
       if (f == "share") sub <- sub[get(fire) > 0]
 
       for (y in outcomes) {
-        fml <- as.formula(sprintf("%s ~ %s | code_muni + yq", y, x))
-        fit <- feols(fml, data = sub, cluster = ~ code_muni + yq,
-                     fixef.rm = "singletons", notes = FALSE, warn = FALSE)
+        is_ppml <- endsWith(y, "_ppml")
+        yvar <- sub("_ppml$", "", y)
+        fml <- as.formula(sprintf("%s ~ %s | code_muni + yq", yvar, x))
+        if (is_ppml) {
+          fit <- fepois(fml, data = sub, cluster = ~ code_muni + yq,
+                        fixef.rm = "perfect", notes = FALSE, warn = FALSE)
+          if (!fit$convStatus) stop(sprintf("%s %s %s %s: PPML did not converge", d, tm, f, y))
+        } else {
+          fit <- feols(fml, data = sub, cluster = ~ code_muni + yq,
+                       fixef.rm = "singletons", notes = FALSE, warn = FALSE)
+        }
         ct <- coeftable(fit)
         if (nrow(ct) != 1) stop(sprintf("%s %s %s %s: %d coefficients", d, tm, f, y, nrow(ct)))
         est <- ct[1, 1]; se <- ct[1, 2]
         est_sample <- sub[obs(fit)]
         sd_x <- sd(est_sample[[x]])
-        mean_y <- mean(est_sample[[y]])
+        mean_y <- mean(est_sample[[yvar]])
+        if (is_ppml) {
+          # PPML: percent change in the expected count for a 1 SD increase
+          eff    <- 100 * (exp(est * sd_x) - 1)
+          eff_lo <- 100 * (exp((est - 1.96 * se) * sd_x) - 1)
+          eff_hi <- 100 * (exp((est + 1.96 * se) * sd_x) - 1)
+        } else {
+          # OLS: effect of a 1 SD increase in x, as % of the outcome mean
+          eff    <- 100 * est * sd_x / mean_y
+          eff_lo <- 100 * (est - 1.96 * se) * sd_x / mean_y
+          eff_hi <- 100 * (est + 1.96 * se) * sd_x / mean_y
+        }
         results[[length(results) + 1]] <- data.table(
           definition = d, timing = tm, form = f, outcome = y,
+          estimator = if (is_ppml) "ppml" else "ols",
           estimate = est, se = se, p = ct[1, 4],
           ci_lo = est - 1.96 * se, ci_hi = est + 1.96 * se,
-          n = nobs(fit), sd_x = sd_x, mean_y = mean_y,
-          # effect of a 1 SD increase in x, as % of the outcome mean
-          sd_effect_pct = 100 * est * sd_x / mean_y,
-          sd_effect_pct_lo = 100 * (est - 1.96 * se) * sd_x / mean_y,
-          sd_effect_pct_hi = 100 * (est + 1.96 * se) * sd_x / mean_y)
+          n = nobs(fit), n_munis = uniqueN(est_sample$code_muni),
+          sd_x = sd_x, mean_y = mean_y,
+          sd_effect_pct = eff, sd_effect_pct_lo = eff_lo, sd_effect_pct_hi = eff_hi)
       }
     }
     cat(sprintf("  %s: %s done\n", d, tm))
@@ -138,6 +160,10 @@ ref <- coef(main_models[["naive_ols_count_tf"]])[["escaped_area_km2"]]
 mine <- grid[definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count", estimate]
 cat(sprintf("\nCheck vs main run naive_ols_count_tf: main %.10g, grid %.10g\n", ref, mine))
 if (abs(ref - mine) > 1e-10 * max(1, abs(ref))) stop("grid does not reproduce the main-run estimate")
+ref_p <- coef(main_models[["naive_ppml_tf"]])[["escaped_area_km2"]]
+mine_p <- grid[definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count_ppml", estimate]
+cat(sprintf("Check vs main run naive_ppml_tf: main %.10g, grid %.10g\n", ref_p, mine_p))
+if (abs(ref_p - mine_p) > 1e-6 * max(1e-8, abs(ref_p))) stop("grid PPML does not reproduce the main-run estimate")
 
 fwrite(grid, file.path(GRID_OUT, "escape_grid.csv"))
 cat(sprintf("Wrote %s (%d rows)\n", file.path(GRID_OUT, "escape_grid.csv"), nrow(grid)))
