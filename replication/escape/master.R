@@ -23,8 +23,13 @@ cat(sprintf("Working directory: %s\n", getwd()))
 BASE_DIR   <- Sys.getenv("ESCAPE_BASE_DIR",
                          unset = "/storage/work/jfe4/forest_fires_and_trafficking")
 PANEL_PATH <- file.path(BASE_DIR, "analysis_panel.csv.gz")
-ESCAPE_PATH <- file.path(BASE_DIR, "code/escape_classification/output/escape/escape_quarterly.csv")
-OUT_DIR    <- file.path(BASE_DIR, "replication/escape/output")
+# ESCAPE_FILE / ESCAPE_OUT_DIR override the escape input and the output folder
+# (e.g. the national 27-state CAR measure into its own folder, so the default
+# 11-state outputs are untouched). Unset = the original paths.
+ESCAPE_PATH <- Sys.getenv("ESCAPE_FILE",
+                          unset = file.path(BASE_DIR, "code/escape_classification/output/escape/escape_quarterly.csv"))
+OUT_DIR    <- Sys.getenv("ESCAPE_OUT_DIR",
+                         unset = file.path(BASE_DIR, "replication/escape/output"))
 # Outputs of the Roar diagnostics job (muni_adjacency.csv, muni_geometry.csv,
 # car_coverage_by_muni.csv). Checks that need them print SKIPPED if absent.
 DIAG_DIR   <- file.path(BASE_DIR, "replication/escape/diagnostics/output")
@@ -227,7 +232,12 @@ if (n_fail_rows > 0) {
 }
 # failed_tiles.csv (year, month, tile, error) is written by 03_classify_fires.py
 # next to the escape output, only when a tile failed.
-FAILED_TILES_PATH <- file.path(dirname(ESCAPE_PATH), "failed_tiles.csv")
+# ESCAPE_FAILED_TILES overrides it (e.g. reuse the 11-state run's file so the
+# national run drops the same year-quarter and keeps N comparable).
+FAILED_TILES_PATH <- Sys.getenv("ESCAPE_FAILED_TILES",
+                                unset = file.path(dirname(ESCAPE_PATH), "failed_tiles.csv"))
+cat(sprintf("Escape input: %s\nOutput dir: %s\nFailed tiles file: %s\n",
+            ESCAPE_PATH, OUT_DIR, FAILED_TILES_PATH))
 if (file.exists(FAILED_TILES_PATH)) {
   failed_tiles <- fread(FAILED_TILES_PATH)
   if (!all(c("year", "month", "tile") %in% names(failed_tiles))) {
