@@ -545,6 +545,14 @@ def scar_detail_tables(classified, car_gdf, pairs):
     cov_ids = []
     cov_geoms = []
     for sid, g in covered_geom.items():
+        if g.geom_type in ("Polygon", "MultiPolygon"):
+            # Already polygonal: keep as is (re-unioning changes the area by
+            # GEOS rounding, ~1e-6 relative; scar 14170, 2012-08, diag job
+            # 58718218).
+            if not g.is_empty:
+                cov_ids.append(sid)
+                cov_geoms.append(g)
+            continue
         parts = shapely.get_parts(g)
         polys = [p for p in parts
                  if p.geom_type in ("Polygon", "MultiPolygon") and not p.is_empty]
@@ -558,10 +566,12 @@ def scar_detail_tables(classified, car_gdf, pairs):
     covered_gdf = gpd.GeoDataFrame(
         {"scar_id": cov_ids}, geometry=cov_geoms, crs=classified.crs)
     assert covered_gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all()
-    # Dropping zero-area parts must not change coverage.
+    # Dropping zero-area parts must not change coverage beyond GEOS rounding
+    # (re-union of GeometryCollection parts): 1e-4 relative, < 1 m2 per pixel.
     kept_area = dict(zip(cov_ids, shapely.area(np.asarray(cov_geoms, dtype=object))))
     for sid, area in covered.items():
-        assert abs(kept_area.get(sid, 0.0) - area) <= 1e-6 * max(area, 1.0), sid
+        diff = abs(kept_area.get(sid, 0.0) - area)
+        assert diff <= 1e-4 * max(area, 1.0), (sid, area, diff)
     return scars, overlaps, covered_gdf
 
 
@@ -889,6 +899,15 @@ def process_all(mcd64_dir, car_dir, muni_shp, out_dir,
                         atomic_to_csv(props, prop_file)
                         print(f"  {state}: {(~props['is_valid']).sum()} "
                               f"invalid CAR polygons of {len(props)}")
+                    # Polygons whose area is not finite (bad coordinates;
+                    # 1 in MA in the Dec 2026 snapshot) can't be intersected
+                    # meaningfully; drop them (still listed in the
+                    # car_properties file above, with area_geom_m2 = NaN).
+                    finite = np.isfinite(state_gdf.geometry.area.values)
+                    if not finite.all():
+                        print(f"  {state}: dropping {(~finite).sum()} CAR "
+                              f"polygons with non-finite area")
+                        car_cache[state] = state_gdf[finite]
 
         state_key = frozenset(s for s in relevant_states if s in car_cache)
         if state_key not in car_combined_cache:
