@@ -85,18 +85,12 @@ for (o in names(THRESHOLDS)) {
   }
 }
 # Ordinal outcome (Jared, 2026-12-15): rescue count in ordered bands with the
-# same cutpoints, TF 0 / 1-6 / 7-13 / 14-27 / 28+, UE 0 / 1-2 / 3-6 / 7+.
-# Fixed-effects ordered logit by "blow-up and cluster" (Baetschmann, Staub and
-# Winkelmann 2015): one copy of the data per cutpoint k with outcome
-# 1[count >= k], logit with municipality x cutpoint and year-quarter FE,
-# SEs clustered by municipality and year-quarter (which also handles the
-# copies of each row). FE are estimated, not conditioned out (BUC proper uses
-# conditional logit); with about 52 quarters per municipality the
-# incidental-parameter bias is O(1/T). Effect: % change in the odds of a
-# higher band for a 1 SD increase in x.
+# same cutpoints, TF 0 / 1-6 / 7-13 / 14-27 / 28+ (band 0-4), UE 0 / 1-2 /
+# 3-6 / 7+ (band 0-3), estimated by OLS on the band number (Jared: OLS for
+# now). Effect is % of the mean band, like the other OLS cells.
 ORD_CUTS <- list(tf = c(1L, THRESHOLDS$tf), ue = c(1L, THRESHOLDS$ue))
 for (o in names(ORD_CUTS)) {
-  outcome_specs[[paste0(o, "_ordinal")]] <- list(y = paste0(o, "_count"), est = "ologit_buc", cond = FALSE)
+  outcome_specs[[paste0(o, "_ordinal")]] <- list(y = paste0(o, "_band"), est = "ols", cond = FALSE)
 }
 outcomes <- names(outcome_specs)
 timings  <- c("t", "lag1", "lag2", "lag4", "season")
@@ -122,7 +116,11 @@ for (d in defs) {
     for (k in THRESHOLDS[[o]]) {
       dt[, paste0(o, "_ge", k) := as.integer(get(paste0(o, "_count")) >= k)]
     }
+    # band number = how many cutpoints the count reaches (0 = no rescue)
+    dt[, paste0(o, "_band") := findInterval(get(paste0(o, "_count")), ORD_CUTS[[o]])]
   }
+  stopifnot(dt[tf_count == 0, all(tf_band == 0)], dt[tf_count >= 28, all(tf_band == 4)],
+            dt[tf_count %in% 7:13, all(tf_band == 2)], dt[ue_count >= 7, all(ue_band == 3)])
   if (uniqueN(dt[, .(code_muni, year, quarter)]) != nrow(dt)) stop("duplicate muni-quarter keys")
   for (v in c(forms, "total_fire_area_km2")) {
     if (!(v %in% names(dt))) stop(sprintf("%s: column %s missing", d, v))
@@ -158,25 +156,12 @@ for (d in defs) {
         yvar <- spec$y
         dsub <- if (spec$cond) sub[get(yvar) > 0] else sub
         fml <- as.formula(sprintf("%s ~ %s | code_muni + yq", yvar, x))
-        is_ord <- spec$est == "ologit_buc"
-        if (is_ord) {
-          o <- substr(y, 1, 2)
-          cols <- c("code_muni", "yq", x, yvar)
-          dsub <- rbindlist(lapply(ORD_CUTS[[o]], function(k) {
-            b <- dsub[, ..cols]; b[, cut := k]; b[, y_ge := as.integer(get(yvar) >= k)]; b
-          }))
-          stopifnot(nrow(dsub) == nrow(sub) * length(ORD_CUTS[[o]]))
-          fml <- as.formula(sprintf("y_ge ~ %s | code_muni^cut + yq", x))
-        }
         # A cell can fail without anything being wrong (no within variation
         # left in a rescue-only subset, PPML not converging): record the
         # reason and keep going; all failed cells are listed at the end.
         status <- "ok"
         fit <- tryCatch({
-          if (is_ord) {
-            feglm(fml, data = dsub, family = binomial("logit"), cluster = ~ code_muni + yq,
-                  notes = FALSE, warn = FALSE)
-          } else if (is_ppml) {
+          if (is_ppml) {
             fepois(fml, data = dsub, cluster = ~ code_muni + yq,
                    fixef.rm = "perfect", notes = FALSE, warn = FALSE)
           } else {
@@ -185,7 +170,6 @@ for (d in defs) {
           }
         }, error = function(e) { status <<- paste("error:", conditionMessage(e)); NULL })
         if (!is.null(fit) && is_ppml && !fit$convStatus) status <- "PPML did not converge"
-        if (!is.null(fit) && is_ord && !fit$convStatus) status <- "ordered logit did not converge"
         if (!is.null(fit) && status == "ok" && !(x %in% rownames(coeftable(fit)))) status <- "x dropped (collinear)"
 
         if (status != "ok") {
@@ -197,12 +181,10 @@ for (d in defs) {
         ct <- coeftable(fit)
         est <- ct[x, 1]; se <- ct[x, 2]
         est_sample <- dsub[obs(fit)]
-        if (is_ord) est_sample <- unique(est_sample, by = c("code_muni", "yq"))  # one row per muni-quarter
         sd_x <- sd(est_sample[[x]])
         mean_y <- mean(est_sample[[yvar]])
-        if (is_ppml || is_ord) {
-          # PPML: % change in the expected count; ordered logit: % change in
-          # the odds of a higher band; both for a 1 SD increase in x
+        if (is_ppml) {
+          # PPML: percent change in the expected count for a 1 SD increase
           # PPML: percent change in the expected count for a 1 SD increase
           eff    <- 100 * (exp(est * sd_x) - 1)
           eff_lo <- 100 * (exp((est - 1.96 * se) * sd_x) - 1)
@@ -218,7 +200,7 @@ for (d in defs) {
           estimator = spec$est, conditional = spec$cond, status = status,
           estimate = est, se = se, p = ct[x, 4],
           ci_lo = est - 1.96 * se, ci_hi = est + 1.96 * se,
-          n = if (is_ord) nrow(est_sample) else nobs(fit), n_munis = uniqueN(est_sample$code_muni),
+          n = nobs(fit), n_munis = uniqueN(est_sample$code_muni),
           sd_x = sd_x, mean_y = mean_y,
           sd_effect_pct = eff, sd_effect_pct_lo = eff_lo, sd_effect_pct_hi = eff_hi)
       }
