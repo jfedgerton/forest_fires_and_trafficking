@@ -3,7 +3,7 @@
 # operationalization (Jared, 2026-12-15: "if null, a sharp null; if
 # significant, is it a measurement decision?").
 #
-# Grid: 6 escape definitions (D0-D5, national 27-state CAR)
+# Grid: 7 escape definitions (D0-D6, national 27-state CAR)
 #     x 5 forms (area km2, any escaped fire, log(1+area), share of burned area,
 #                number of escaped scars)
 #     x 12 outcome specs, 6 each for TF and UE: binary (OLS), count (OLS),
@@ -52,7 +52,8 @@ cat("R:", R.version.string, " fixest:", as.character(packageVersion("fixest")),
     " data.table:", as.character(packageVersion("data.table")), "\n")
 cat("git HEAD:", system(paste("git -C", BASE, "rev-parse --short HEAD"), intern = TRUE), "\n")
 
-defs <- c("D0_base", "D1_noCA", "D2_ov1px", "D3_ovhalfpx", "D4_date", "D5_spill")
+defs <- c("D0_base", "D1_noCA", "D2_ov1px", "D3_ovhalfpx", "D4_date", "D5_spill",
+          "D6_ov5px")  # D6: overlap >= 5 px, sensitivity check (2026-12-15)
 
 # form name -> column in the escape file
 forms <- c(area   = "escaped_area_km2",
@@ -82,6 +83,20 @@ for (o in names(THRESHOLDS)) {
   for (k in THRESHOLDS[[o]]) {
     outcome_specs[[paste0(o, "_ge", k)]] <- list(y = paste0(o, "_ge", k), est = "ols", cond = FALSE)
   }
+}
+# Ordinal outcome (Jared, 2026-12-15): rescue count in ordered bands with the
+# same cutpoints, TF 0 / 1-6 / 7-13 / 14-27 / 28+, UE 0 / 1-2 / 3-6 / 7+.
+# Fixed-effects ordered logit by "blow-up and cluster" (Baetschmann, Staub and
+# Winkelmann 2015): one copy of the data per cutpoint k with outcome
+# 1[count >= k], logit with municipality x cutpoint and year-quarter FE,
+# SEs clustered by municipality and year-quarter (which also handles the
+# copies of each row). FE are estimated, not conditioned out (BUC proper uses
+# conditional logit); with about 52 quarters per municipality the
+# incidental-parameter bias is O(1/T). Effect: % change in the odds of a
+# higher band for a 1 SD increase in x.
+ORD_CUTS <- list(tf = c(1L, THRESHOLDS$tf), ue = c(1L, THRESHOLDS$ue))
+for (o in names(ORD_CUTS)) {
+  outcome_specs[[paste0(o, "_ordinal")]] <- list(y = paste0(o, "_count"), est = "ologit_buc", cond = FALSE)
 }
 outcomes <- names(outcome_specs)
 timings  <- c("t", "lag1", "lag2", "lag4", "season")
@@ -143,12 +158,25 @@ for (d in defs) {
         yvar <- spec$y
         dsub <- if (spec$cond) sub[get(yvar) > 0] else sub
         fml <- as.formula(sprintf("%s ~ %s | code_muni + yq", yvar, x))
+        is_ord <- spec$est == "ologit_buc"
+        if (is_ord) {
+          o <- substr(y, 1, 2)
+          cols <- c("code_muni", "yq", x, yvar)
+          dsub <- rbindlist(lapply(ORD_CUTS[[o]], function(k) {
+            b <- dsub[, ..cols]; b[, cut := k]; b[, y_ge := as.integer(get(yvar) >= k)]; b
+          }))
+          stopifnot(nrow(dsub) == nrow(sub) * length(ORD_CUTS[[o]]))
+          fml <- as.formula(sprintf("y_ge ~ %s | code_muni^cut + yq", x))
+        }
         # A cell can fail without anything being wrong (no within variation
         # left in a rescue-only subset, PPML not converging): record the
         # reason and keep going; all failed cells are listed at the end.
         status <- "ok"
         fit <- tryCatch({
-          if (is_ppml) {
+          if (is_ord) {
+            feglm(fml, data = dsub, family = binomial("logit"), cluster = ~ code_muni + yq,
+                  notes = FALSE, warn = FALSE)
+          } else if (is_ppml) {
             fepois(fml, data = dsub, cluster = ~ code_muni + yq,
                    fixef.rm = "perfect", notes = FALSE, warn = FALSE)
           } else {
@@ -157,6 +185,7 @@ for (d in defs) {
           }
         }, error = function(e) { status <<- paste("error:", conditionMessage(e)); NULL })
         if (!is.null(fit) && is_ppml && !fit$convStatus) status <- "PPML did not converge"
+        if (!is.null(fit) && is_ord && !fit$convStatus) status <- "ordered logit did not converge"
         if (!is.null(fit) && status == "ok" && !(x %in% rownames(coeftable(fit)))) status <- "x dropped (collinear)"
 
         if (status != "ok") {
@@ -168,9 +197,12 @@ for (d in defs) {
         ct <- coeftable(fit)
         est <- ct[x, 1]; se <- ct[x, 2]
         est_sample <- dsub[obs(fit)]
+        if (is_ord) est_sample <- unique(est_sample, by = c("code_muni", "yq"))  # one row per muni-quarter
         sd_x <- sd(est_sample[[x]])
         mean_y <- mean(est_sample[[yvar]])
-        if (is_ppml) {
+        if (is_ppml || is_ord) {
+          # PPML: % change in the expected count; ordered logit: % change in
+          # the odds of a higher band; both for a 1 SD increase in x
           # PPML: percent change in the expected count for a 1 SD increase
           eff    <- 100 * (exp(est * sd_x) - 1)
           eff_lo <- 100 * (exp((est - 1.96 * se) * sd_x) - 1)
@@ -186,7 +218,7 @@ for (d in defs) {
           estimator = spec$est, conditional = spec$cond, status = status,
           estimate = est, se = se, p = ct[x, 4],
           ci_lo = est - 1.96 * se, ci_hi = est + 1.96 * se,
-          n = nobs(fit), n_munis = uniqueN(est_sample$code_muni),
+          n = if (is_ord) nrow(est_sample) else nobs(fit), n_munis = uniqueN(est_sample$code_muni),
           sd_x = sd_x, mean_y = mean_y,
           sd_effect_pct = eff, sd_effect_pct_lo = eff_lo, sd_effect_pct_hi = eff_hi)
       }
@@ -221,4 +253,16 @@ cat("\nCells that did not estimate:\n")
 print(grid[status != "ok", .N, by = .(outcome, timing, form, status)])
 # The unconditional OLS cells must all estimate.
 if (grid[status != "ok" & estimator == "ols" & conditional == FALSE, .N] > 0) stop("an unconditional OLS cell failed")
+# D0-D5 must match the previous run (escape_grid_prev.csv), so adding D6 and
+# the ordinal outcome changed nothing else.
+prev_f <- file.path(GRID_OUT, "escape_grid_prev.csv")
+if (file.exists(prev_f)) {
+  prev <- fread(prev_f)[status == "ok"]
+  cmpg <- merge(prev[, .(definition, timing, form, outcome, est_prev = estimate)],
+                grid[status == "ok", .(definition, timing, form, outcome, estimate)],
+                by = c("definition", "timing", "form", "outcome"))
+  cat(sprintf("\nPrevious-run cells matched: %d of %d\n", nrow(cmpg), nrow(prev)))
+  if (nrow(cmpg) != nrow(prev) || max(abs(cmpg$estimate - cmpg$est_prev) / pmax(1e-8, abs(cmpg$est_prev))) > 1e-6)
+    stop("D0-D5 cells differ from the previous run")
+}
 cat("\nsessionInfo:\n"); print(sessionInfo())
