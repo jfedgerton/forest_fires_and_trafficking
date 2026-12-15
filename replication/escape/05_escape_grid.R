@@ -11,7 +11,8 @@
 #       municipality-quarters with at least one rescue (OLS and PPML)
 #     x 5 timings (same quarter, lag 1, lag 2, lag 4 = same quarter a year
 #       earlier, fire season Q3-Q4 only)
-#   = 1,800 regressions: y ~ x | code_muni + yq, SEs two-way clustered by
+#     plus size thresholds (TF >= 7, 14, 28; UE >= 3, 7; OLS, see THRESHOLDS)
+#   = 2,550 regressions: y ~ x | code_muni + yq, SEs two-way clustered by
 #     municipality and year-quarter (same as naive_ols_* / naive_ppml_* in
 #     01_analysis.R). PPML drops municipalities with no cases (smaller N);
 #     its 1-SD effect is 100 * (exp(b * sd_x) - 1), a percent change.
@@ -70,6 +71,18 @@ for (o in c("tf", "ue")) {
   outcome_specs[[paste0(o, "_count_pos")]]      <- list(y = paste0(o, "_count"),  est = "ols",  cond = TRUE)
   outcome_specs[[paste0(o, "_count_pos_ppml")]] <- list(y = paste0(o, "_count"),  est = "ppml", cond = TRUE)
 }
+# Size thresholds (Jared, 2026-12-15): binary "at least k rescued", OLS.
+# Rule fixed before estimation: k = median, 75th and 90th percentile of the
+# count among municipality-quarters with a rescue (2012-2024, N = 289,640),
+# dropping any k = 1 (that is *_binary). Distribution checked on the outcome
+# only: TF positives 1,709, p50 7, p75 14, p90 28; UE positives 7,612,
+# p50 1, p75 3, p90 7.
+THRESHOLDS <- list(tf = c(7L, 14L, 28L), ue = c(3L, 7L))
+for (o in names(THRESHOLDS)) {
+  for (k in THRESHOLDS[[o]]) {
+    outcome_specs[[paste0(o, "_ge", k)]] <- list(y = paste0(o, "_ge", k), est = "ols", cond = FALSE)
+  }
+}
 outcomes <- names(outcome_specs)
 timings  <- c("t", "lag1", "lag2", "lag4", "season")
 lags     <- c(1L, 2L, 4L)
@@ -90,6 +103,11 @@ for (d in defs) {
   dt <- copy(get("merged_esc", envir = globalenv()))
 
   if (nrow(dt) != EXPECTED_N) stop(sprintf("%s: %d rows, expected %d", d, nrow(dt), EXPECTED_N))
+  for (o in names(THRESHOLDS)) {
+    for (k in THRESHOLDS[[o]]) {
+      dt[, paste0(o, "_ge", k) := as.integer(get(paste0(o, "_count")) >= k)]
+    }
+  }
   if (uniqueN(dt[, .(code_muni, year, quarter)]) != nrow(dt)) stop("duplicate muni-quarter keys")
   for (v in c(forms, "total_fire_area_km2")) {
     if (!(v %in% names(dt))) stop(sprintf("%s: column %s missing", d, v))
