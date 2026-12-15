@@ -538,9 +538,30 @@ def scar_detail_tables(classified, car_gdf, pairs):
                 pieces_sorted[st:en])
     covered = {k: shapely.area(v) for k, v in covered_geom.items()}
     scars["covered_m2"] = scars["scar_id"].map(covered).fillna(0.0)
+    # Intersections where a property only touches the scar along an edge or
+    # at a corner give lines/points (or GeometryCollections mixing them with
+    # polygons). They have zero area, so keep only the polygonal parts and
+    # drop scars left empty; gpd.overlay refuses mixed geometry types.
+    cov_ids = []
+    cov_geoms = []
+    for sid, g in covered_geom.items():
+        parts = shapely.get_parts(g)
+        polys = [p for p in parts
+                 if p.geom_type in ("Polygon", "MultiPolygon") and not p.is_empty]
+        if len(polys) == 0:
+            continue
+        if len(polys) == 1:
+            cov_geoms.append(polys[0])
+        else:
+            cov_geoms.append(shapely.union_all(polys))
+        cov_ids.append(sid)
     covered_gdf = gpd.GeoDataFrame(
-        {"scar_id": list(covered_geom.keys())},
-        geometry=list(covered_geom.values()), crs=classified.crs)
+        {"scar_id": cov_ids}, geometry=cov_geoms, crs=classified.crs)
+    assert covered_gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all()
+    # Dropping zero-area parts must not change coverage.
+    kept_area = dict(zip(cov_ids, shapely.area(np.asarray(cov_geoms, dtype=object))))
+    for sid, area in covered.items():
+        assert abs(kept_area.get(sid, 0.0) - area) <= 1e-6 * max(area, 1.0), sid
     return scars, overlaps, covered_gdf
 
 
