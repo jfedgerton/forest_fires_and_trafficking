@@ -23,6 +23,9 @@ with the scar x municipality intersection areas, as in 03):
                MODIS pixel (0.2147 km2); removes boundary touches and slivers
                within MODIS geolocation error
   D3_ovhalfpx  D1 + overlap >= 0.5 pixel
+  D6_ov5px     D1 + overlap >= 5 pixels (1.07 km2); sensitivity check
+               (Jared, 2026-12-15). Excludes properties under 5 px and
+               favours large fires, so it partly measures fire size
   D4_date      D1 + property registered (created) on or before the end of the
                fire month
   D5_spill     D1, plus a scar on exactly 1 property that also burned >= 1
@@ -51,7 +54,7 @@ import pandas as pd
 PIXEL_AREA_M2 = 463.31271653 ** 2   # same as 03_classify_fires.py
 
 DEFINITIONS = ["D0_base", "D1_noCA", "D2_ov1px", "D3_ovhalfpx", "D4_date",
-               "D5_spill"]
+               "D5_spill", "D6_ov5px"]
 
 
 def month_to_quarter(month):
@@ -91,11 +94,13 @@ def car_muni_summary(props):
     p = p[p["status"] != "CA"]
     p["area_ha"] = p["area_geom_m2"] / 1e4
     p["lt_1px"] = p["area_geom_m2"] < PIXEL_AREA_M2
+    p["lt_5px"] = p["area_geom_m2"] < 5 * PIXEL_AREA_M2
     out = (p.groupby("code_muni")
            .agg(n_properties=("area_ha", "size"),
                 median_area_ha=("area_ha", "median"),
                 p25_area_ha=("area_ha", lambda x: x.quantile(0.25)),
                 share_lt_1px=("lt_1px", "mean"),
+                share_lt_5px=("lt_5px", "mean"),
                 total_area_ha=("area_ha", "sum"))
            .reset_index())
     return out
@@ -115,6 +120,7 @@ def classify_month(scars, pairs, props_idx, year, month):
         "D2_ov1px": (not_ca & (pr["overlap_m2"] >= PIXEL_AREA_M2)).values,
         "D3_ovhalfpx": (not_ca & (pr["overlap_m2"] >= 0.5 * PIXEL_AREA_M2)).values,
         "D4_date": (not_ca & (pr["created_date"] <= month_end)).values,
+        "D6_ov5px": (not_ca & (pr["overlap_m2"] >= 5 * PIXEL_AREA_M2)).values,
     }
     out = scars[["scar_id", "area_m2"]].copy()
     for d, keep in rules.items():
