@@ -6,9 +6,9 @@
 # Grid: 6 escape definitions (D0-D5, national 27-state CAR)
 #     x 5 forms (area km2, any escaped fire, log(1+area), share of burned area,
 #                number of escaped scars)
-#     x 4 outcomes (tf_count, tf_binary, ue_count, ue_binary)
+#     x 6 outcomes (tf_count, tf_log1p, tf_binary, ue_count, ue_log1p, ue_binary)
 #     x 4 timings (same quarter, lag 1, lag 2, fire season Q3-Q4 only)
-#   = 480 plain OLS regressions: y ~ x | code_muni + yq, SEs two-way clustered
+#   = 720 plain OLS regressions: y ~ x | code_muni + yq, SEs two-way clustered
 #     by municipality and year-quarter (same as naive_ols_* in 01_analysis.R).
 #
 # Sample: master.R's own data preparation (sourced, no stage run) for each
@@ -55,7 +55,7 @@ forms <- c(area   = "escaped_area_km2",
            share  = "pct_escaped",
            count  = "n_escaped_scars")
 
-outcomes <- c("tf_count", "tf_binary", "ue_count", "ue_binary")
+outcomes <- c("tf_count", "tf_log1p", "tf_binary", "ue_count", "ue_log1p", "ue_binary")
 timings  <- c("t", "lag1", "lag2", "season")
 
 results <- list()

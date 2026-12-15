@@ -11,7 +11,7 @@
 #SBATCH --open-mode=append
 #SBATCH --output=escape_grid_%j.log
 
-# 480 OLS associations: escape definition x form x outcome x timing.
+# 720 OLS associations: escape definition x form x outcome x timing.
 cd /storage/work/jfe4/forest_fires_and_trafficking/replication/escape
 module purge
 module load r
