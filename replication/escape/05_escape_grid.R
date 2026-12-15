@@ -61,6 +61,17 @@ forms <- c(area   = "escaped_area_km2",
            log    = "escaped_intensive",
            share  = "pct_escaped",
            count  = "n_escaped_scars")
+# Step 3 (Jared, 2026-12-15): the same grid for contained and total fire, to
+# see whether any association is specific to escape. Total fire does not
+# depend on the escape definition, so it runs once (definition "all"); its
+# share form would be 1 and is left out.
+exposure_forms <- list(
+  escaped   = forms,
+  contained = c(area = "contained_area_km2", binary = "contained_binary", log = "contained_log1p",
+                share = "pct_contained", count = "n_contained_scars"),
+  total     = c(area = "total_fire_area_km2", binary = "total_binary", log = "total_log1p",
+                count = "n_total_scars"))
+fire_cols <- unique(unlist(exposure_forms))
 
 # outcome spec -> (outcome column, estimator, conditional on a rescue)
 outcome_specs <- list()
@@ -93,7 +104,9 @@ for (o in names(ORD_CUTS)) {
   outcome_specs[[paste0(o, "_ordinal")]] <- list(y = paste0(o, "_band"), est = "ols", cond = FALSE)
 }
 outcomes <- names(outcome_specs)
-timings  <- c("t", "lag1", "lag2", "lag4", "season")
+# lead4 = fire in the same quarter one year LATER: a placebo (future fire
+# cannot cause rescues now; a "significant" lead points to seasonality).
+timings  <- c("t", "lag1", "lag2", "lag4", "season", "lead4")
 lags     <- c(1L, 2L, 4L)
 
 results <- list()
@@ -105,7 +118,7 @@ for (d in defs) {
 
   # master.R data preparation only: the trailing arg "none" matches no stage.
   Sys.setenv(ESCAPE_FILE = esc_file,
-             ESCAPE_OUT_DIR = file.path(GRID_OUT, "master_scratch"),
+             ESCAPE_OUT_DIR = file.path(GRID_OUT, "master_scratch_assoc"),
              ESCAPE_FAILED_TILES = file.path(BASE, "NONE_2020Q3_kept"))
   if (exists("merged_esc", envir = globalenv())) rm("merged_esc", envir = globalenv())
   source(MASTER, local = FALSE)
@@ -122,7 +135,12 @@ for (d in defs) {
   stopifnot(dt[tf_count == 0, all(tf_band == 0)], dt[tf_count >= 28, all(tf_band == 4)],
             dt[tf_count %in% 7:13, all(tf_band == 2)], dt[ue_count >= 7, all(ue_band == 3)])
   if (uniqueN(dt[, .(code_muni, year, quarter)]) != nrow(dt)) stop("duplicate muni-quarter keys")
-  for (v in c(forms, "total_fire_area_km2")) {
+  dt[, contained_log1p := log1p(contained_area_km2)]
+  dt[, pct_contained := fifelse(total_fire_area_km2 > 0, contained_area_km2 / total_fire_area_km2, 0)]
+  dt[, total_binary := as.integer(total_fire_area_km2 > 0)]
+  dt[, total_log1p := log1p(total_fire_area_km2)]
+  stopifnot(dt[, all(pct_escaped + pct_contained <= 1 + 1e-9)])
+  for (v in fire_cols) {
     if (!(v %in% names(dt))) stop(sprintf("%s: column %s missing", d, v))
     if (anyNA(dt[[v]])) stop(sprintf("%s: NA in %s", d, v))
   }
@@ -132,19 +150,28 @@ for (d in defs) {
   dt[, t_index := year * 4L + quarter]
   for (k in lags) {
     dt[, gap := t_index - shift(t_index, k), by = code_muni]
-    for (v in c(forms, "total_fire_area_km2")) {
+    for (v in fire_cols) {
       dt[, paste0(v, "_lag", k) := shift(get(v), k), by = code_muni]
     }
     # A lag must be exactly k quarters back.
-    dt[!is.na(gap) & gap != k, (paste0(c(forms, "total_fire_area_km2"), "_lag", k)) := NA]
+    dt[!is.na(gap) & gap != k, (paste0(fire_cols, "_lag", k)) := NA]
     dt[, gap := NULL]
   }
+  # Lead (placebo): exactly 4 quarters ahead.
+  dt[, gap := shift(t_index, 4L, type = "lead") - t_index, by = code_muni]
+  for (v in fire_cols) dt[, paste0(v, "_lead4") := shift(get(v), 4L, type = "lead"), by = code_muni]
+  dt[!is.na(gap) & gap != 4L, (paste0(fire_cols, "_lead4")) := NA]
+  dt[, gap := NULL]
 
   for (tm in timings) {
-    for (f in names(forms)) {
-      x <- forms[[f]]
+   for (ex in names(exposure_forms)) {
+    if (ex == "total" && d != defs[1]) next
+    def_lab <- if (ex == "total") "all" else d
+    fms <- exposure_forms[[ex]]
+    for (f in names(fms)) {
+      x <- fms[[f]]
       fire <- "total_fire_area_km2"
-      if (startsWith(tm, "lag")) { x <- paste0(x, "_", tm); fire <- paste0(fire, "_", tm) }
+      if (startsWith(tm, "lag") || tm == "lead4") { x <- paste0(x, "_", tm); fire <- paste0(fire, "_", tm) }
 
       sub <- dt[!is.na(get(x))]
       if (tm == "season") sub <- sub[quarter %in% c(3L, 4L)]
@@ -174,7 +201,7 @@ for (d in defs) {
 
         if (status != "ok") {
           results[[length(results) + 1]] <- data.table(
-            definition = d, timing = tm, form = f, outcome = y,
+            exposure = ex, definition = def_lab, timing = tm, form = f, outcome = y,
             estimator = spec$est, conditional = spec$cond, status = status)
           next
         }
@@ -196,7 +223,7 @@ for (d in defs) {
           eff_hi <- 100 * (est + 1.96 * se) * sd_x / mean_y
         }
         results[[length(results) + 1]] <- data.table(
-          definition = d, timing = tm, form = f, outcome = y,
+          exposure = ex, definition = def_lab, timing = tm, form = f, outcome = y,
           estimator = spec$est, conditional = spec$cond, status = status,
           estimate = est, se = se, p = ct[x, 4],
           ci_lo = est - 1.96 * se, ci_hi = est + 1.96 * se,
@@ -205,21 +232,24 @@ for (d in defs) {
           sd_effect_pct = eff, sd_effect_pct_lo = eff_lo, sd_effect_pct_hi = eff_hi)
       }
     }
+   }
     cat(sprintf("  %s: %s done\n", d, tm))
   }
 }
 
 grid <- rbindlist(results, fill = TRUE)
-stopifnot(nrow(grid) == length(defs) * length(forms) * length(outcomes) * length(timings))
+n_expected <- length(timings) * length(outcomes) *
+  (length(defs) * (length(exposure_forms$escaped) + length(exposure_forms$contained)) + length(exposure_forms$total))
+stopifnot(nrow(grid) == n_expected)
 
 # Check against the main run (D2, area, tf_count, same quarter).
 main_models <- readRDS(file.path(BASE, "replication/escape/output_national_D2/all_models.rds"))
 ref <- coef(main_models[["naive_ols_count_tf"]])[["escaped_area_km2"]]
-mine <- grid[definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count", estimate]
+mine <- grid[exposure == "escaped" & definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count", estimate]
 cat(sprintf("\nCheck vs main run naive_ols_count_tf: main %.10g, grid %.10g\n", ref, mine))
 if (abs(ref - mine) > 1e-10 * max(1, abs(ref))) stop("grid does not reproduce the main-run estimate")
 ref_p <- coef(main_models[["naive_ppml_tf"]])[["escaped_area_km2"]]
-mine_p <- grid[definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count_ppml", estimate]
+mine_p <- grid[exposure == "escaped" & definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count_ppml", estimate]
 cat(sprintf("Check vs main run naive_ppml_tf: main %.10g, grid %.10g\n", ref_p, mine_p))
 if (abs(ref_p - mine_p) > 1e-6 * max(1e-8, abs(ref_p))) stop("grid PPML does not reproduce the main-run estimate")
 
@@ -241,7 +271,8 @@ prev_f <- file.path(GRID_OUT, "escape_grid_prev.csv")
 if (file.exists(prev_f)) {
   prev <- fread(prev_f)[status == "ok"]
   cmpg <- merge(prev[, .(definition, timing, form, outcome, est_prev = estimate)],
-                grid[status == "ok", .(definition, timing, form, outcome, estimate)],
+                grid[status == "ok" & exposure == "escaped" & timing != "lead4",
+                     .(definition, timing, form, outcome, estimate)],
                 by = c("definition", "timing", "form", "outcome"))
   cat(sprintf("\nPrevious-run cells matched: %d of %d\n", nrow(cmpg), nrow(prev)))
   if (nrow(cmpg) != nrow(prev) || max(abs(cmpg$estimate - cmpg$est_prev) / pmax(1e-8, abs(cmpg$est_prev))) > 1e-6)

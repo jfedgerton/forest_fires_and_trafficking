@@ -11,7 +11,7 @@
 #SBATCH --open-mode=append
 #SBATCH --output=escape_grid_%j.log
 
-# 2,550 associations (OLS + PPML): escape definition x form x outcome x timing.
+# Association grid: escaped, contained and total fire x definition x form x outcome x timing (incl. lead4 placebo).
 cd /storage/work/jfe4/forest_fires_and_trafficking/replication/escape
 module purge
 module load r
