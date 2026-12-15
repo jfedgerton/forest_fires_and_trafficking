@@ -16,5 +16,5 @@ cd /storage/work/jfe4/forest_fires_and_trafficking/replication/escape
 module purge
 module load r
 echo "Start: $(date)  HEAD: $(git rev-parse --short HEAD)"
-Rscript 08_fire_pctality.R none; rc=$?
+Rscript 09_fire_pct_grid.R none; rc=$?
 echo "End: $(date)  exit: $rc"; exit $rc
