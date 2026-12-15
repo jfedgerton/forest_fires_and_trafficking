@@ -228,22 +228,24 @@ scar = rect(100, 104, 100, 104)                       # 16 px
 props = [rect(100, 102, 100, 104),                    # covers 8 px
          rect(104, 108, 100, 104),                    # shares the bottom edge
          rect(96, 100, 96, 100),                      # touches a corner only
-         rect(100, 104, 104, 108)]                    # shares the right edge
+         rect(100, 104, 104, 108),                    # shares the right edge
+         rect(103, 104, 100, 101)]                    # separate 1 px: 2 polygon parts
 cls = gpd.GeoDataFrame({"scar_id": [7, 8], "n_pixels": [16, 1],
                         "area_m2": [scar.area, px * px], "n_properties": [4, 1],
                         "classification": ["escaped", "contained"]},
                        geometry=[scar, rect(200, 201, 200, 201)], crs=new.MODIS_CRS)
-cg = gpd.GeoDataFrame({"state": ["ZZ"] * 4, "prop_row": [0, 1, 2, 3]},
+cg = gpd.GeoDataFrame({"state": ["ZZ"] * 5, "prop_row": [0, 1, 2, 3, 4]},
                       geometry=props, crs=new.MODIS_CRS)
-pr = pd.DataFrame({"scar_id": [7, 7, 7, 7, 8], "car_idx": [0, 1, 2, 3, 1]})
+pr = pd.DataFrame({"scar_id": [7, 7, 7, 7, 7, 8], "car_idx": [0, 1, 2, 3, 4, 1]})
 s_df, o_df, c_gdf = new.scar_detail_tables(cls, cg, pr)
 c11 = (c_gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all()
        and list(c_gdf.scar_id) == [7]
-       and abs(s_df.set_index("scar_id").covered_m2[7] - 8 * px * px) < 1e-3
+       and c_gdf.geom_type.iloc[0] == "MultiPolygon"
+       and abs(s_df.set_index("scar_id").covered_m2[7] - 9 * px * px) < 1e-3
        and s_df.set_index("scar_id").covered_m2[8] == 0.0)
 mu = gpd.GeoDataFrame({"code_muni": [1]}, geometry=[rect(90, 110, 90, 110)],
                       crs=new.MODIS_CRS)
 ov = gpd.overlay(c_gdf, mu, how="intersection")
-c11 &= abs(ov.geometry.area.sum() - 8 * px * px) < 1e-3
+c11 &= abs(ov.geometry.area.sum() - 9 * px * px) < 1e-3
 print("touching properties: polygons only, coverage unchanged:", c11); ok &= c11
 print("ALL DETAIL CHECKS PASS" if ok else "DETAIL CHECK FAILED")

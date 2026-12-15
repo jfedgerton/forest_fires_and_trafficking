@@ -561,17 +561,21 @@ def scar_detail_tables(classified, car_gdf, pairs):
         if len(polys) == 1:
             cov_geoms.append(polys[0])
         else:
-            cov_geoms.append(shapely.union_all(polys))
+            # Parts of one union/intersection result don't overlap, so build
+            # the MultiPolygon directly (no re-union, so no GEOS rounding).
+            flat = [q for pp in polys for q in shapely.get_parts(pp)]
+            cov_geoms.append(shapely.multipolygons(flat))
         cov_ids.append(sid)
     covered_gdf = gpd.GeoDataFrame(
         {"scar_id": cov_ids}, geometry=cov_geoms, crs=classified.crs)
     assert covered_gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all()
-    # Dropping zero-area parts must not change coverage beyond GEOS rounding
-    # (re-union of GeometryCollection parts): 1e-4 relative, < 1 m2 per pixel.
+    # Dropping zero-area parts must not change coverage: tolerance 1e-4
+    # relative or 1 m2 absolute, whichever is larger (a pixel is ~214,659 m2),
+    # so small slivers can't trip it on floating-point noise.
     kept_area = dict(zip(cov_ids, shapely.area(np.asarray(cov_geoms, dtype=object))))
     for sid, area in covered.items():
         diff = abs(kept_area.get(sid, 0.0) - area)
-        assert diff <= 1e-4 * max(area, 1.0), (sid, area, diff)
+        assert diff <= max(1e-4 * area, 1.0), (sid, area, diff)
     return scars, overlaps, covered_gdf
 
 
