@@ -21,8 +21,11 @@ set.seed(123)
 args <- commandArgs(trailingOnly = TRUE)
 ROOT <- normalizePath(file.path(dirname(sub("--file=", "", grep("--file=", commandArgs(), value = TRUE))), "../.."))
 GRID_CSV <- if (length(args) >= 1) args[1] else file.path(ROOT, "replication/escape/output_escape_grid/escape_grid.csv")
-FIG_DIR <- file.path(ROOT, "output/figures")
-TAB_DIR <- file.path(ROOT, "output/tables")
+# optional 2nd arg: subfolder for the outputs (daily-scar grids), so the
+# monthly figures and tables are not overwritten
+SUB <- if (length(args) >= 2) args[2] else ""
+FIG_DIR <- file.path(ROOT, "output/figures", SUB)
+TAB_DIR <- file.path(ROOT, "output/tables", SUB)
 dir.create(FIG_DIR, recursive = TRUE, showWarnings = FALSE)
 dir.create(TAB_DIR, recursive = TRUE, showWarnings = FALSE)
 

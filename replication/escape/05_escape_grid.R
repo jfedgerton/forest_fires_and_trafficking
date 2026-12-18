@@ -43,6 +43,15 @@ if (!identical(commandArgs(trailingOnly = TRUE), "none")) {
 BASE <- "/storage/work/jfe4/forest_fires_and_trafficking"
 DEF_DIR <- file.path(BASE, "code/escape_classification/output/escape_national/definitions")
 GRID_OUT <- file.path(BASE, "replication/escape/output_escape_grid")
+# Daily (space-time) scars, 2026-12-17: ESCAPE_GRID_TAG=daily_W<k> reads
+# ESCAPE_DEF_DIR and writes escape_grid_<tag>.csv; escape_grid.csv untouched.
+GRID_TAG <- Sys.getenv("ESCAPE_GRID_TAG", "")
+if (nzchar(GRID_TAG)) {
+  DEF_DIR <- Sys.getenv("ESCAPE_DEF_DIR")
+  stopifnot(nzchar(DEF_DIR), dir.exists(DEF_DIR), !grepl("escape_national/definitions$", DEF_DIR))
+}
+GRID_FILE <- if (nzchar(GRID_TAG)) sprintf("escape_grid_%s.csv", GRID_TAG) else "escape_grid.csv"
+cat("definitions:", DEF_DIR, " -> ", GRID_FILE, "\n")
 dir.create(GRID_OUT, recursive = TRUE, showWarnings = FALSE)
 MASTER <- file.path(BASE, "replication/escape/master.R")
 EXPECTED_N <- 289640L
@@ -118,7 +127,7 @@ for (d in defs) {
 
   # master.R data preparation only: the trailing arg "none" matches no stage.
   Sys.setenv(ESCAPE_FILE = esc_file,
-             ESCAPE_OUT_DIR = file.path(GRID_OUT, "master_scratch_assoc"),
+             ESCAPE_OUT_DIR = file.path(GRID_OUT, paste0("master_scratch_assoc", if (nzchar(GRID_TAG)) paste0("_", GRID_TAG) else "")),
              ESCAPE_FAILED_TILES = file.path(BASE, "NONE_2020Q3_kept"))
   if (exists("merged_esc", envir = globalenv())) rm("merged_esc", envir = globalenv())
   source(MASTER, local = FALSE)
@@ -243,6 +252,7 @@ n_expected <- length(timings) * length(outcomes) *
 stopifnot(nrow(grid) == n_expected)
 
 # Check against the main run (D2, area, tf_count, same quarter).
+if (!nzchar(GRID_TAG)) {
 main_models <- readRDS(file.path(BASE, "replication/escape/output_national_D2/all_models.rds"))
 ref <- coef(main_models[["naive_ols_count_tf"]])[["escaped_area_km2"]]
 mine <- grid[exposure == "escaped" & definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count", estimate]
@@ -252,9 +262,20 @@ ref_p <- coef(main_models[["naive_ppml_tf"]])[["escaped_area_km2"]]
 mine_p <- grid[exposure == "escaped" & definition == "D2_ov1px" & timing == "t" & form == "area" & outcome == "tf_count_ppml", estimate]
 cat(sprintf("Check vs main run naive_ppml_tf: main %.10g, grid %.10g\n", ref_p, mine_p))
 if (abs(ref_p - mine_p) > 1e-6 * max(1e-8, abs(ref_p))) stop("grid PPML does not reproduce the main-run estimate")
+} else {
+  # Daily scars change grouping, not burned area: total-fire cells in area,
+  # binary and log form must equal the monthly grid's (count form differs).
+  mon <- fread(file.path(GRID_OUT, "escape_grid.csv"))[exposure == "total" & form %in% c("area", "binary", "log") & status == "ok"]
+  cmpt <- merge(mon[, .(timing, form, outcome, est_m = estimate)],
+                grid[exposure == "total" & form %in% c("area", "binary", "log") & status == "ok",
+                     .(timing, form, outcome, estimate)], by = c("timing", "form", "outcome"))
+  rel <- max(abs(cmpt$estimate - cmpt$est_m) / pmax(1e-8, abs(cmpt$est_m)))
+  cat(sprintf("\nTotal-fire cells vs monthly grid: %d of %d matched, max rel diff %.2e\n", nrow(cmpt), nrow(mon), rel))
+  if (nrow(cmpt) != nrow(mon) || rel > 1e-4) stop("total-fire cells differ from the monthly grid: burned area changed")
+}
 
-fwrite(grid, file.path(GRID_OUT, "escape_grid.csv"))
-cat(sprintf("Wrote %s (%d rows)\n", file.path(GRID_OUT, "escape_grid.csv"), nrow(grid)))
+fwrite(grid, file.path(GRID_OUT, GRID_FILE))
+cat(sprintf("Wrote %s (%d rows)\n", file.path(GRID_OUT, GRID_FILE), nrow(grid)))
 
 cat("\nSignificant at 5% (two-way clustered):\n")
 print(grid[status == "ok" & p < 0.05, .(definition, timing, form, outcome, estimate = signif(estimate, 3),
@@ -268,7 +289,7 @@ if (grid[status != "ok" & estimator == "ols" & conditional == FALSE, .N] > 0) st
 # D0-D5 must match the previous run (escape_grid_prev.csv), so adding D6 and
 # the ordinal outcome changed nothing else.
 prev_f <- file.path(GRID_OUT, "escape_grid_prev.csv")
-if (file.exists(prev_f)) {
+if (!nzchar(GRID_TAG) && file.exists(prev_f)) {
   prev <- fread(prev_f)[status == "ok"]
   cmpg <- merge(prev[, .(definition, timing, form, outcome, est_prev = estimate)],
                 grid[status == "ok" & exposure == "escaped" & timing != "lead4",
